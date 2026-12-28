@@ -816,6 +816,31 @@ const hoyISO = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.g
 const SIN_RESP = '__sin__';
 const matchResp = (f, resp) => { if(!resp) return true; const c=clientes.find(x=>x.id===f.clienteId); const r=c?.responsable||''; return resp===SIN_RESP ? !r : r===resp; };
 
+// Notas de crédito que llegan solas desde Bsale: f.ncs = ya consideradas; f.ncRevisar = falta que Mario decida
+const ncTexto = l => l.map(n=>'NC #'+n.num+' '+(n.abono?'(anotada como abono) ':'')+'−'+fmt(n.monto)+' ('+fmtD(n.fecha)+')').join(' · ');
+const anuladaNC = f => f.estado==='pagado' && !f.total && (f.ncs||[]).length>0;
+function ncHtml(f) {
+  let h='';
+  if ((f.ncs||[]).length) h+=`<div style="font-size:12px;color:var(--text2);margin-bottom:8px">🧾 ${f.ncs.every(n=>n.abono)?'Nota de crédito':'Ya descontada'}: ${ncTexto(f.ncs)}${f.totalOriginal?' · Total original '+fmt(f.totalOriginal):''}</div>`;
+  if ((f.ncRevisar||[]).length) h+=`<div style="font-size:12px;background:var(--amber-light);color:var(--amber);border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-bottom:8px">⚠️ Bsale tiene ${ncTexto(f.ncRevisar)} y esta factura tiene ${fmt(f.pagado)} abonados. ¿La nota ya está dentro de ese abono?
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button class="btn btn-sm" onclick="resolverNC('${f.id}',true)">Sí, ya la anoté</button><button class="btn btn-sm btn-primary" onclick="resolverNC('${f.id}',false)">No, descontarla</button></div></div>`;
+  return h;
+}
+function resolverNC(id, yaAnotada) {
+  facturas = facturas.map(f => {
+    if (f.id!==id || !(f.ncRevisar||[]).length) return f;
+    const g={...f, ncs:[...(f.ncs||[]), ...f.ncRevisar.map(n=>yaAnotada?{...n,abono:true}:n)]};
+    delete g.ncRevisar;
+    if (!yaAnotada) {
+      g.totalOriginal = f.totalOriginal||f.total;
+      g.total = Math.max(0, f.total - f.ncRevisar.reduce((s,n)=>s+n.monto,0));
+      if ((g.pagado||0) >= g.total) { g.estado='pagado'; g.pagado=g.total; g.fechaPago=f.ncRevisar.map(n=>n.fecha).sort().pop(); }
+    }
+    return g;
+  });
+  registrarActividad('Nota de crédito revisada'); save(); renderAll();
+}
+
 function svgIcon(name) {
   const icons = {
     edit: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
@@ -1164,7 +1189,7 @@ function renderCobranza() {
         <div>
           <div class="f-card-title">${c?.nombre||f.clienteNombre||'Sin vincular'}${f.num?` <span style="font-weight:400;font-size:12px;color:var(--text3)">— Fctr. #${f.num}</span>`:''}</div>
           <div class="f-card-sub">Emisión: ${fmtD(f.fecha)} · Vence: ${fmtD(f.vence)}${f.condVenta?' · '+f.condVenta:''}</div>
-          ${f.estado==='pagado'&&f.fechaPago?`<div style="font-size:12px;color:var(--green);font-weight:600;margin-top:3px">✓ Pagado el ${fmtD(f.fechaPago)}</div>`:''}
+          ${f.estado==='pagado'&&f.fechaPago?`<div style="font-size:12px;color:var(--green);font-weight:600;margin-top:3px">✓ ${anuladaNC(f)?'Anulada con nota de crédito':'Pagado'} el ${fmtD(f.fechaPago)}</div>`:''}
         </div>
         <span class="badge badge-${estadoClass(f.estado)}">${estadoLabel(f.estado)}</span>
         ${esPorPagar(f)?`<span class="badge badge-${getVigencia(f)}" style="margin-left:4px;font-size:10px">${getVigencia(f)==='vencida'?'⚠ Vencida '+diasVencida(f)+'d':'✓ Vigente'}</span>`:''}
@@ -1178,6 +1203,7 @@ function renderCobranza() {
         ${f.estado!=='pagado'?`<div class="f-amount-item"><div class="lbl">Pendiente</div><div class="val red">${fmt(pend)}</div></div>`:''}
       </div>
       ${progHtml}
+      ${ncHtml(f)}
       ${f.notas?`<div style="font-size:12px;color:var(--text2);font-style:italic;margin-bottom:8px;padding:8px 10px;background:var(--surface2);border-radius:8px">"${f.notas}"</div>`:''}
       <div class="f-actions">
         ${f.estado!=='pagado'?`<button class="btn btn-sm btn-primary" onclick="openPago('${f.id}')">${svgIcon('coin')} Registrar pago</button>`:''}
@@ -1299,7 +1325,11 @@ function openPago(id) {
   document.getElementById('pago-info').innerHTML=
     `<strong>${c?.nombre||f?.clienteNombre||''}</strong> — Factura #${f?.num||f?.id}<br>
     Total: ${fmt(f?.total)} &nbsp;·&nbsp; Pagado: ${fmt(f?.pagado||0)} &nbsp;·&nbsp;
-    <strong style="color:var(--red)">Pendiente: ${fmt(f?.total-(f?.pagado||0))}</strong>`;
+    <strong style="color:var(--red)">Pendiente: ${fmt(f?.total-(f?.pagado||0))}</strong>`
+    + ((f?.ncs||[]).length ? `<br>🧾 ${ncTexto(f.ncs)}. Ya está considerada: no la ingreses de nuevo.` : '')
+    + ((f?.ncRevisar||[]).length ? `<br>⚠️ ${ncTexto(f.ncRevisar)} sin revisar: respóndelo en la factura antes de registrar el pago.` : '');
+  const ncBloq = !!((f?.ncs||[]).length || (f?.ncRevisar||[]).length);
+  document.getElementById('p-nc').disabled=ncBloq; document.getElementById('p-nc-ref').disabled=ncBloq;
   document.getElementById('p-monto').value='';
   document.getElementById('p-nc').value='';
   document.getElementById('p-nc-ref').value='';
