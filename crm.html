@@ -459,7 +459,7 @@ tbody tr:hover td { background: #fafaf8; }
             <option value="vencida">Por pagar — Vencidas</option>
             <option value="vigente">Por pagar — Vigentes</option>
             <option value="pagado">Pagado</option>
-            <option value="monto">Monto acordado</option>
+            <option value="monto">Pago parcial</option>
             <option value="incobrable">Incobrable</option>
           </select>
           <select id="filter-responsable" onchange="renderCobranza()">
@@ -555,7 +555,7 @@ tbody tr:hover td { background: #fafaf8; }
             <option value="">Todos los estados</option>
             <option value="porpagar">Por pagar</option>
             <option value="pagado">Pagado</option>
-            <option value="monto">Monto acordado</option>
+            <option value="monto">Pago parcial</option>
             <option value="incobrable">Incobrable</option>
           </select>
           <input type="date" id="rc-desde" onchange="renderResumenCobranza()" style="min-width:140px;flex:0" title="Desde">
@@ -671,7 +671,7 @@ tbody tr:hover td { background: #fafaf8; }
       <select id="f-estado" onchange="toggleMontoPagar()">
         <option value="porpagar">Por pagar</option>
         <option value="pagado">Pagado</option>
-        <option value="monto">Monto acordado</option>
+        <option value="monto">Pago parcial</option>
         <option value="incobrable">Incobrable</option>
       </select>
     </div>
@@ -809,6 +809,13 @@ const cleanRut = r => String(r||'').replace(/[\.\-\s]/g,'').toLowerCase();
 const estadoLabel = e => ({porpagar:'Por pagar',emitida:'Por pagar',monto:'Pago parcial',pagado:'Pagado',incobrable:'Incobrable'})[e]||e;
 const estadoClass = e => ({porpagar:'emitida',emitida:'emitida',monto:'monto',pagado:'pagado',incobrable:'incobrable'})[e]||'emitida';
 
+// Única definición de "por cobrar" para todas las pantallas (igual que el Dashboard de la app)
+const esPorPagar = f => f.estado!=='pagado' && f.estado!=='incobrable';
+const saldo = f => Math.max(0, (+f.total||0) - (+f.pagado||0));
+const hoyISO = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+const SIN_RESP = '__sin__';
+const matchResp = (f, resp) => { if(!resp) return true; const c=clientes.find(x=>x.id===f.clienteId); const r=c?.responsable||''; return resp===SIN_RESP ? !r : r===resp; };
+
 function svgIcon(name) {
   const icons = {
     edit: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
@@ -839,7 +846,7 @@ function renderAll() {
 // ── VENCIMIENTO ───────────────────────────────────────
 // Retorna 'vencida' | 'vigente' | null (si no es porpagar)
 function getVigencia(f) {
-  if (f.estado !== 'porpagar' && f.estado !== 'emitida') return null;
+  if (!esPorPagar(f)) return null;
   const c = clientes.find(x => x.id === f.clienteId);
   const plazo = parseInt(c?.plazo || '0') || 0;
   const fechaISO = parseFecha(f.fecha);
@@ -870,12 +877,12 @@ function diasVencida(f) {
 function renderStats() {
   document.getElementById('s-clientes').textContent = clientes.filter(c=>c.estado==='activo').length;
   const porCobrar = facturas
-    .filter(f=>f.estado!=='pagado'&&f.estado!=='incobrable')
-    .reduce((s,f)=> s + (f.total - (f.pagado||0)), 0);
+    .filter(esPorPagar)
+    .reduce((s,f)=> s + saldo(f), 0);
   document.getElementById('s-monto').textContent = fmt(porCobrar);
   const totalFacturado = facturas.reduce((s,f)=>s+f.total,0);
   if(document.getElementById('s-total-monto')) document.getElementById('s-total-monto').textContent = fmt(totalFacturado);
-  const porPagar = facturas.filter(f=>f.estado==='porpagar'||f.estado==='emitida').length;
+  const porPagar = facturas.filter(esPorPagar).length;
   document.getElementById('s-emitidas').textContent = porPagar;
   document.getElementById('s-sinvincular').textContent = facturas.filter(f=>!f.clienteId&&f.clienteRut).length;
   if(document.getElementById('s-incobrables')) document.getElementById('s-incobrables').textContent = facturas.filter(f=>f.estado==='incobrable').length;
@@ -887,14 +894,14 @@ function renderStats() {
     if (!responsables.length) {
       respCards.innerHTML = '<div style="font-size:13px;color:var(--text3)">Sin responsables asignados aún.</div>';
     } else {
-      respCards.innerHTML = responsables.map(resp => {
-        const cliIds = new Set(clientes.filter(c=>c.responsable===resp).map(c=>c.id));
-        const fResp = facturas.filter(f=>cliIds.has(f.clienteId)&&f.estado!=='pagado'&&f.estado!=='incobrable');
-        const monto = fResp.reduce((s,f)=>s+f.total,0);
+      const haySin = facturas.some(f=>esPorPagar(f)&&matchResp(f,SIN_RESP));
+      respCards.innerHTML = [...responsables, ...(haySin?[SIN_RESP]:[])].map(resp => {
+        const fResp = facturas.filter(f=>esPorPagar(f)&&matchResp(f,resp));
+        const monto = fResp.reduce((s,f)=>s+saldo(f),0);
         const count = fResp.length;
         const pct = porCobrar>0 ? Math.round(monto/porCobrar*100) : 0;
         return '<div class="stat-card" onclick="filtrarPorResponsable(\''+resp+'\')" style="cursor:pointer;flex:1;min-width:160px">'
-          +'<div class="stat-label">'+resp+'</div>'
+          +'<div class="stat-label">'+(resp===SIN_RESP?'Sin responsable':resp)+'</div>'
           +'<div class="stat-val amber" style="font-size:20px;margin-top:2px">'+fmt(monto)+'</div>'
           +'<div class="stat-change">'+count+' facturas · '+pct+'% del total</div>'
           +'</div>';
@@ -1076,7 +1083,7 @@ function fillResponsableSelect() {
   const responsables = [...new Set(clientes.map(c=>c.responsable).filter(r=>r))].sort();
   const current = sel.value;
   sel.innerHTML = '<option value="">Todos los responsables</option>' +
-    responsables.map(r=>'<option value="'+r+'">'+r+'</option>').join('');
+    responsables.map(r=>'<option value="'+r+'">'+r+'</option>').join('') + '<option value="'+SIN_RESP+'">Sin responsable</option>';
   if (current) sel.value = current;
 }
 
@@ -1112,13 +1119,12 @@ function renderCobranza() {
     }
     if (montoMin > 0 && f.total < montoMin) return false;
     if (montoMax > 0 && f.total > montoMax) return false;
-    const cResp = clientes.find(x=>x.id===f.clienteId);
-    if (responsable && (cResp?.responsable||'')!==responsable) return false;
+    if (!matchResp(f, responsable)) return false;
     let matchEstado = true;
     if (estado) {
-      if (estado === 'porpagar') matchEstado = f.estado==='porpagar'||f.estado==='emitida';
-      else if (estado === 'vencida') matchEstado = (f.estado==='porpagar'||f.estado==='emitida') && getVigencia(f)==='vencida';
-      else if (estado === 'vigente') matchEstado = (f.estado==='porpagar'||f.estado==='emitida') && getVigencia(f)==='vigente';
+      if (estado === 'porpagar') matchEstado = esPorPagar(f);
+      else if (estado === 'vencida') matchEstado = esPorPagar(f) && getVigencia(f)==='vencida';
+      else if (estado === 'vigente') matchEstado = esPorPagar(f) && getVigencia(f)==='vigente';
       else matchEstado = f.estado===estado;
     }
     const matchCli = !cliId || f.clienteId===cliId;
@@ -1161,7 +1167,7 @@ function renderCobranza() {
           ${f.estado==='pagado'&&f.fechaPago?`<div style="font-size:12px;color:var(--green);font-weight:600;margin-top:3px">✓ Pagado el ${fmtD(f.fechaPago)}</div>`:''}
         </div>
         <span class="badge badge-${estadoClass(f.estado)}">${estadoLabel(f.estado)}</span>
-        ${(f.estado==='porpagar'||f.estado==='emitida')?`<span class="badge badge-${getVigencia(f)}" style="margin-left:4px;font-size:10px">${getVigencia(f)==='vencida'?'⚠ Vencida '+diasVencida(f)+'d':'✓ Vigente'}</span>`:''}
+        ${esPorPagar(f)?`<span class="badge badge-${getVigencia(f)}" style="margin-left:4px;font-size:10px">${getVigencia(f)==='vencida'?'⚠ Vencida '+diasVencida(f)+'d':'✓ Vigente'}</span>`:''}
       </div>
       ${!f.clienteId&&f.clienteRut?`<div class="unlink-warn" style="margin-bottom:8px">${svgIcon('warn')} RUT ${f.clienteRut} — <button onclick="openModalCliente()" style="background:none;border:none;cursor:pointer;color:var(--amber);font-size:11px;text-decoration:underline;padding:0;font-family:inherit">Crear cliente</button></div>`:''}
       <div class="f-amounts">
@@ -1198,7 +1204,8 @@ function cambiarEstado(id,val) {
   facturas = facturas.map(f => {
     if (f.id !== id) return f;
     if (val === 'porpagar' || val === 'emitida' || val === 'incobrable') {
-      return {...f, estado: val, pagado: 0, fechaPago: null};
+      // si estaba pagada completa, vuelve a deberse entera; si tenía abonos, se conservan
+      return {...f, estado: val, pagado: f.estado==='pagado' ? 0 : (f.pagado||0), fechaPago: null};
     }
     return {...f, estado: val};
   });
@@ -1208,7 +1215,7 @@ function cambiarEstado(id,val) {
 let _pagoRapidoId = null;
 function abrirModalFechaPago(id) {
   _pagoRapidoId = id;
-  document.getElementById('fp-fecha').value = new Date().toISOString().split('T')[0];
+  document.getElementById('fp-fecha').value = hoyISO();
   document.getElementById('modal-fecha-pago').style.display = 'flex';
 }
 function confirmarFechaPago() {
@@ -1218,7 +1225,7 @@ function confirmarFechaPago() {
     if (f.id !== _pagoRapidoId) return f;
     return {...f, estado: 'pagado', pagado: f.total, fechaPago: fecha};
   });
-  registrarActividad('Factura #'+(_pagoRapidoId||'') +' marcada como pagada'); save(); closeModal('modal-fecha-pago'); renderAll();
+  registrarActividad('Factura #'+(facturas.find(f=>f.id===_pagoRapidoId)?.num||'') +' marcada como pagada'); save(); closeModal('modal-fecha-pago'); renderAll();
 }
 
 function openModalFactura(id) {
@@ -1228,11 +1235,11 @@ function openModalFactura(id) {
   document.getElementById('mf-titulo').textContent=f?'Editar factura':'Nueva factura';
   document.getElementById('f-cliente').value=f?.clienteId||'';
   document.getElementById('f-num').value=f?.num||'';
-  document.getElementById('f-fecha').value=f?.fecha||new Date().toISOString().split('T')[0];
-  document.getElementById('f-vence').value=f?.vence||'';
+  document.getElementById('f-fecha').value=f ? parseFecha(f.fecha) : hoyISO();
+  document.getElementById('f-vence').value=parseFecha(f?.vence);
   document.getElementById('f-neto').value=f?.neto||'';
   document.getElementById('f-total').value=f?.total||'';
-  document.getElementById('f-estado').value=f?.estado||'emitida';
+  document.getElementById('f-estado').value=(!f||!f.estado||f.estado==='emitida')?'porpagar':f.estado;
   document.getElementById('f-monto-pagar').value=f?.montoPagar||'';
   document.getElementById('f-notas').value=f?.notas||'';
   toggleMontoPagar();
@@ -1259,7 +1266,9 @@ function autoVencimiento() {
 function guardarFactura() {
   const total=parseFloat(document.getElementById('f-total').value);
   if (!total) { alert('El total es obligatorio'); return; }
+  const prev=editFId?facturas.find(x=>x.id===editFId):null;
   const data={
+    ...(prev||{}),   // conserva lo que no está en el formulario (fecha de pago, RUT, nombre, condición, notas de crédito)
     id:editFId||genId('f'),
     clienteId:document.getElementById('f-cliente').value,
     num:document.getElementById('f-num').value.trim(),
@@ -1269,11 +1278,17 @@ function guardarFactura() {
     total, estado:document.getElementById('f-estado').value,
     montoPagar:parseFloat(document.getElementById('f-monto-pagar').value)||0,
     notas:document.getElementById('f-notas').value.trim(),
-    pagado:editFId?facturas.find(x=>x.id===editFId)?.pagado||0:0,
-    creado:editFId?facturas.find(x=>x.id===editFId)?.creado:new Date().toISOString()
+    pagado:prev?.pagado||0,
+    creado:prev?prev.creado:new Date().toISOString()
   };
+  let pedirFecha=false;
+  if (data.estado==='pagado') {
+    if (prev?.estado==='pagado') data.pagado=total;
+    else { data.estado=prev?.estado||'porpagar'; pedirFecha=true; }   // la fecha de pago se pregunta al guardar
+  } else if (prev?.estado==='pagado') { data.pagado=0; data.fechaPago=null; }
   facturas=editFId?facturas.map(x=>x.id===editFId?data:x):[...facturas,data];
   registrarActividad(editFId?'Factura editada':'Nueva factura agregada'); save(); closeModal('modal-f'); renderAll();
+  if (pedirFecha) abrirModalFechaPago(data.id);
 }
 
 // ── PAGOS ─────────────────────────────────────────────
@@ -1288,7 +1303,7 @@ function openPago(id) {
   document.getElementById('p-monto').value='';
   document.getElementById('p-nc').value='';
   document.getElementById('p-nc-ref').value='';
-  document.getElementById('p-fecha').value=new Date().toISOString().split('T')[0];
+  document.getElementById('p-fecha').value=hoyISO();
   document.getElementById('p-ref').value='';
   document.getElementById('pago-resumen').style.display='none';
   document.getElementById('modal-p').style.display='flex';
@@ -1389,7 +1404,7 @@ function renderResumenCobranza() {
     }
     if (estado) {
       const match = estado==='porpagar'
-        ? (f.estado==='porpagar'||f.estado==='emitida')
+        ? esPorPagar(f)
         : f.estado===estado;
       if (!match) return false;
     }
@@ -1418,7 +1433,7 @@ function renderResumenCobranza() {
   const filas = Object.values(grupos).sort((a,b)=>a.nombre.localeCompare(b.nombre));
 
   // Totales generales
-  const totMonto = fl.reduce((s,f)=>s+f.total,0);
+  const totMonto = fl.reduce((s,f)=>s+(f.estado==='pagado'?f.total:saldo(f)),0);
   const totCount = fl.length;
   const totClientes = filas.length;
 
@@ -1672,7 +1687,7 @@ function confirmarImport() {
       montoPagar:existing?.montoPagar||0,notas:existing?.notas||'',
       creado:existing?.creado||new Date().toISOString()
     };
-    if(existing){facturas=facturas.map(f=>f.num===fi.num?{...data,notas:f.notas,montoPagar:f.montoPagar}:f);act++;}
+    if(existing){facturas=facturas.map(f=>f.num===fi.num?{...f,clienteId:data.clienteId||f.clienteId||'',clienteNombre:data.clienteNombre||f.clienteNombre,clienteRut:data.clienteRut||f.clienteRut,condVenta:data.condVenta||f.condVenta,fecha:data.fecha||f.fecha,vence:data.vence||f.vence,total:f.total||data.total,neto:f.neto||data.neto}:f);act++;}
     else{facturas.push(data);imp++;}
   }
   historial=[{fecha:new Date().toLocaleString('es-CL'),nuevas:imp,actualizadas:act,total:pendingImport.length},...historial].slice(0,20);
@@ -1805,7 +1820,7 @@ function openModalBoleta(id) {
   document.getElementById('mb-titulo').textContent = b ? 'Editar boleta' : 'Nueva boleta';
   document.getElementById('mb-num').value = b?.num||'';
   document.getElementById('mb-cliente').value = b?.cliente||'';
-  document.getElementById('mb-fecha').value = b?.fecha||new Date().toISOString().split('T')[0];
+  document.getElementById('mb-fecha').value = b?.fecha||hoyISO();
   document.getElementById('mb-total').value = b?.total||'';
   document.getElementById('mb-formapago').value = b?.formaPago||'';
   document.getElementById('mb-notas').value = b?.notas||'';
@@ -1982,11 +1997,11 @@ function renderResumen() {
     if (desde && iso && iso < desde) return false;
     if (hasta && iso && iso > hasta) return false;
     if (estFiltro) {
-      const esPorPagar = f.estado==='porpagar'||f.estado==='emitida';
+      const esPP = esPorPagar(f);
       let match = true;
-      if (estFiltro==='porpagar') match = esPorPagar;
-      else if (estFiltro==='vencida') match = esPorPagar && getVigencia(f)==='vencida';
-      else if (estFiltro==='vigente') match = esPorPagar && getVigencia(f)==='vigente';
+      if (estFiltro==='porpagar') match = esPP;
+      else if (estFiltro==='vencida') match = esPP && getVigencia(f)==='vencida';
+      else if (estFiltro==='vigente') match = esPP && getVigencia(f)==='vigente';
       else match = f.estado===estFiltro;
       if (!match) return false;
     }
@@ -2013,9 +2028,10 @@ function renderResumen() {
     if (!grupos[cliId]) grupos[cliId]={nombre, cliId, count:0, sinpagar:0, total:0, porPagar:0, pagado:0, incobrable:0};
     const g = grupos[cliId];
     g.count++; g.total+=f.total;
-    if (f.estado==='pagado') g.pagado+=f.total;
-    else if (f.estado==='incobrable') g.incobrable+=f.total;
-    else { g.porPagar+=(f.total-(f.pagado||0)); g.sinpagar++; }
+    if (f.estado==='pagado') g.pagado+=f.total; else g.pagado+=Math.min(f.total,f.pagado||0);
+    if (f.estado==='pagado') return;
+    if (f.estado==='incobrable') g.incobrable+=saldo(f);
+    else { g.porPagar+=saldo(f); g.sinpagar++; }
   });
 
   // Ordenar
@@ -2057,7 +2073,7 @@ function renderResumen() {
       if (desde && iso && iso < desde) return false;
       if (hasta && iso && iso > hasta) return false;
       if (estFiltro) {
-        const esPP = f.estado==='porpagar'||f.estado==='emitida';
+        const esPP = esPorPagar(f);
         let match = true;
         if (estFiltro==='porpagar') match = esPP;
         else if (estFiltro==='vencida') match = esPP && getVigencia(f)==='vencida';
@@ -2083,7 +2099,7 @@ function renderResumen() {
         </td>
         <td style="text-align:right">
           <span class="badge badge-${estadoClass(f.estado)}" style="font-size:10px">${estadoLabel(f.estado)}</span>
-          ${(f.estado==='porpagar'||f.estado==='emitida')?`<span class="badge badge-${getVigencia(f)}" style="font-size:10px;margin-left:3px">${getVigencia(f)==='vencida'?'⚠ '+diasVencida(f)+'d':'✓ Vigente'}</span>`:''}
+          ${esPorPagar(f)?`<span class="badge badge-${getVigencia(f)}" style="font-size:10px;margin-left:3px">${getVigencia(f)==='vencida'?'⚠ '+diasVencida(f)+'d':'✓ Vigente'}</span>`:''}
           ${f.fechaPago?`<div style="font-size:10px;color:var(--green)">✓ ${fmtD(f.fechaPago)}</div>`:''}
         </td>
         <td></td>
@@ -2091,8 +2107,8 @@ function renderResumen() {
     }).join('');
 
     // Calcular vencidas y vigentes del grupo
-    const vencidas = facs.filter(f=>(f.estado==='porpagar'||f.estado==='emitida')&&getVigencia(f)==='vencida').length;
-    const vigentes = facs.filter(f=>(f.estado==='porpagar'||f.estado==='emitida')&&getVigencia(f)==='vigente').length;
+    const vencidas = facs.filter(f=>esPorPagar(f)&&getVigencia(f)==='vencida').length;
+    const vigentes = facs.filter(f=>esPorPagar(f)&&getVigencia(f)==='vigente').length;
     const estadoBadges = [
       vencidas>0?`<span class="badge badge-vencida" style="font-size:10px">⚠ ${vencidas} vencida${vencidas>1?'s':''}</span>`:'',
       vigentes>0?`<span class="badge badge-vigente" style="font-size:10px">✓ ${vigentes} vigente${vigentes>1?'s':''}</span>`:'',
@@ -2190,7 +2206,7 @@ function renderDetalleCliente(cliId, nombre) {
     if (desde && iso && iso < desde) return false;
     if (hasta && iso && iso > hasta) return false;
     if (estFiltro) {
-      const match = estFiltro==='porpagar' ? (f.estado==='porpagar'||f.estado==='emitida') : f.estado===estFiltro;
+      const match = estFiltro==='porpagar' ? esPorPagar(f) : f.estado===estFiltro;
       if (!match) return false;
     }
     if (soloImpagas && (f.estado==='pagado'||f.estado==='incobrable')) return false;
@@ -2210,7 +2226,7 @@ function renderDetalleCliente(cliId, nombre) {
   const totFact = fl.length;
   const sinPagar = fl.filter(f=>f.estado!=='pagado'&&f.estado!=='incobrable').length;
   const totMonto = fl.reduce((s,f)=>s+f.total,0);
-  const totPP = fl.filter(f=>f.estado!=='pagado'&&f.estado!=='incobrable').reduce((s,f)=>s+f.total,0);
+  const totPP = fl.filter(esPorPagar).reduce((s,f)=>s+saldo(f),0);
 
   const sortArrow = col => col===detalleClienteSort ? (detalleClienteDir===-1?'↓':'↑') : '';
 
@@ -2256,6 +2272,7 @@ if(!crmStore) throw new Error("CRM fuera de la app");
 loadStorage();
 // Normalizar facturas con datos inconsistentes
 facturas = facturas.map(f => {
+  if (!f.estado) f = {...f, estado: 'porpagar'};
   // Si tiene pagado >= total pero estado no es pagado → corregir a pagado
   if ((f.pagado||0) >= f.total && f.total > 0 && f.estado !== 'pagado' && f.estado !== 'incobrable') {
     return {...f, estado: 'pagado', pagado: f.total};

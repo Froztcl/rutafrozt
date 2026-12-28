@@ -5529,7 +5529,7 @@ async function abrirFichaVendedor(k){
         hayCobranza = true;
         crm.data.facturas.forEach(x => {
           const f = x.obj;
-          if(f.estado !== "porpagar" && f.estado !== "emitida") return;
+          if(f.estado === "pagado" || f.estado === "incobrable") return;
           const num = String(f.num || "").replace(/\D/g, "").replace(/^0+/, "");
           if(mapa[num] !== k) return;
           const key = rutL(f.clienteRut) || ("n:" + (f.clienteNombre || ""));
@@ -5592,7 +5592,7 @@ async function abrirFichaVendedor(k){
    El CRM (crm.html) corre en un iframe y lee/guarda a través de window.__crmStore.
    Firestore, colección "crm": clientes (1 doc), facturas_0..7 (repartidas por id), boletas (1 doc): campo m = { id: JSON };
    historial y meta (última acción) en el doc "meta". Solo se guarda lo que cambió, ítem por ítem. */
-const CRM_VER = "20261223a";   // subir al cambiar crm.html (evita que quede la versión vieja en caché)
+const CRM_VER = "20261228a";   // subir al cambiar crm.html (evita que quede la versión vieja en caché)
 const CRM_TIPOS = { crm_clientes: "clientes", crm_facturas: "facturas", crm_boletas: "boletas" };
 const CRM_SHARDS = { clientes: 1, facturas: 8, boletas: 1 };
 const crm = { cargado: false, cargando: null, data: { clientes: new Map(), facturas: new Map(), boletas: new Map() }, meta: { historial: [], ultimaFecha: null, ultimaAccion: null }, unsub: null, pendientes: 0 };
@@ -5773,7 +5773,7 @@ async function pintarCobranzaDash(){
     const num = String(f.num || "").replace(/\D/g, "").replace(/^0+/, "");
     const v = num && mapa[num] ? mapa[num] : "sinv";
     if(!num) sinNum++;
-    if(f.estado === "porpagar" || f.estado === "emitida"){
+    if(f.estado !== "pagado" && f.estado !== "incobrable"){
       const pend = Math.max(0, (+f.total || 0) - (+f.pagado || 0));
       const g = grupo(v); g.pend += pend; g.nPend++;
       if(crmVencida(f, plazoCli[f.clienteId])){ g.venc += pend; g.nVenc++; }
