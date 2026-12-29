@@ -506,8 +506,8 @@ tbody tr:hover td { background: #fafaf8; }
       <!-- CONCILIAR PAGOS -->
       <div class="view" id="view-conciliar">
         <div class="card" style="margin-bottom:16px">
-          <div class="card-title" style="margin-bottom:6px">Subir transferencias recibidas</div>
-          <div style="font-size:13px;color:var(--text2);margin-bottom:12px">Excel de "Consulta Transferencias Recibidas" del banco. Se lee en tu navegador y no se guarda. Ninguna factura cambia hasta que apruebes cada pago.</div>
+          <div class="card-title" style="margin-bottom:6px">Subir abonos del banco</div>
+          <div style="font-size:13px;color:var(--text2);margin-bottom:12px">Excel de "Saldos y Movimientos" (trae todos los abonos) o de "Consulta Transferencias Recibidas". Solo se toman los abonos: tus pagos y saldos se ignoran. Se lee en tu navegador y no se guarda. Ninguna factura cambia hasta que apruebes cada pago.</div>
           <div class="drop-zone" style="padding:22px" onclick="document.getElementById('conc-file').click()" ondragover="event.preventDefault();this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="event.preventDefault();this.classList.remove('drag-over');subirCartola(event.dataTransfer.files[0])">
             <span class="dz-icon">🏦</span><div class="dz-title">Arrastra el archivo aquí o haz clic para elegirlo</div>
           </div>
@@ -899,10 +899,46 @@ const normTxt = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'
 const rutFactura = f => cleanRut(clientes.find(c=>c.id===f.clienteId)?.rut || f.clienteRut);
 const nombreFactura = f => clientes.find(c=>c.id===f.clienteId)?.nombre || f.clienteNombre || 'Sin nombre';
 
+// RUT de un cliente a partir del nombre de quien transfiere (solo si apunta a un único cliente)
+const GENERICAS = /^(spa|sa|s|a|ltda|limitada|limi|tada|eirl|y|e|de|del|la|las|los|el|cia|compania|sociedad|anonima|comercial|comercializadora|inversiones|servicios|restaurante|restaurant)$/;
+const palabras = n => normTxt(n).split(' ').filter(w=>w&&!GENERICAS.test(w));
+let _nombres = null;
+function rutPorNombre(quien) {
+  if(!_nombres) { _nombres=[]; const v=new Set(); const add=(n,r)=>{ const k=n+'|'+r; if(!n||!r||v.has(k)) return; v.add(k); const w=[...new Set(palabras(n))]; if(w.length) _nombres.push([w,r]); };
+    clientes.forEach(c=>add(c.nombre,cleanRut(c.rut))); facturas.forEach(f=>add(f.clienteNombre,rutFactura(f))); }
+  const q=[...new Set(palabras(quien))]; if(!q.length) return '';
+  const largo=w=>w.length>1||w[0].length>=5;
+  const igual=new Set(_nombres.filter(([w])=>w.length===q.length&&w.every(x=>q.includes(x))).map(x=>x[1]));
+  if(igual.size) return igual.size===1?[...igual][0]:'';
+  const cont=new Set(_nombres.filter(([w])=>(largo(w)&&w.every(x=>q.includes(x)))||(largo(q)&&q.every(x=>w.includes(x)))).map(x=>x[1]));
+  return cont.size===1?[...cont][0]:'';
+}
+// "Saldos y Movimientos" del banco: se toman solo los abonos; los cargos y saldos se ignoran
+function leerMovimientos(filas, norm, h) {
+  const col=t=>norm[h].findIndex(c=>c.includes(t)), iF=col('fecha'), iD=col('descripcion'), iA=col('abono');
+  let empresa=''; norm.slice(0,h).forEach((r,k)=>{ const i=r.findIndex(c=>c==='nombre empresa'||c==='razon social'); if(i>=0) empresa=palabras((filas[k]||[]).slice(i+1).find(x=>x)||'').join(' '); });
+  const out=[];
+  filas.slice(h+1).forEach(r=>{
+    if(!r) return; const fecha=parseFecha(String(r[iF]||'').trim().split(' ')[0]);
+    const monto=typeof r[iA]==='number'?Math.round(r[iA]):parseInt(String(r[iA]||'').replace(/,\d+$/,'').replace(/\D/g,''),10)||0;
+    if(!fecha||monto<=0) return;
+    const d=String(r[iD]||'').trim(), pr=d.match(/^pago:.*?\s0*(\d{6,9}[\dk])$/i);
+    const m={fecha,hora:'',monto,com:'',idTx:'',src:'m',desc:d,rut:'',quien:d.replace(/^traspaso de:\s*/i,'')};
+    if(pr) { m.rut=pr[1].toLowerCase(); const f=facturas.find(x=>rutFactura(x)===m.rut); m.quien=(f?nombreFactura(f):'RUT '+m.rut.slice(0,-1)+'-'+m.rut.slice(-1).toUpperCase())+' (pago a proveedores)'; }
+    else { m.rut=rutPorNombre(m.quien); m.porNombre=!!m.rut; }
+    m.propio=!!empresa&&palabras(m.quien).join(' ')===empresa;
+    out.push(m);
+  });
+  if(!out.length) throw new Error('El archivo no trae abonos.');
+  return out;
+}
 function leerFilasCartola(filas) {
-  const norm = filas.map(r=>(r||[]).map(normTxt));
+  _nombres = null;
+  const norm = filas.map(r=>Array.from(r||[],normTxt));
+  const hm = norm.findIndex(r=>r.some(c=>c.includes('abono'))&&r.some(c=>c.includes('cargo'))&&r.some(c=>c.includes('descripcion'))&&r.some(c=>c==='fecha'));
+  if (hm>=0) return leerMovimientos(filas, norm, hm);
   const h = norm.findIndex(r=>r.some(c=>c==='monto'||c==='abono'||c==='monto abono') && r.some(c=>c.startsWith('fecha')) && r.some(c=>c.includes('rut')));
-  if (h<0) throw new Error('No reconozco las columnas. Usa "Consulta Transferencias Recibidas" del banco (con Fecha, Nombre, Rut origen y Monto).');
+  if (h<0) throw new Error('No reconozco las columnas. Usa "Saldos y Movimientos" o "Consulta Transferencias Recibidas" del banco.');
   const titulo = norm.slice(0,h).flat().join(' ');
   const deOrigen = norm[h].some(c=>c.includes('rut')&&c.includes('origen'));
   const deDestino = norm[h].some(c=>/(rut|nombre|razon social).*(destin|benefici)|benefici|destinatario/.test(c));
@@ -927,15 +963,40 @@ function leerFilasCartola(filas) {
   return out;
 }
 async function codigoMov(m, n) {
-  const t = m.idTx || [m.hora,m.rut,m.monto,n].join('|');
+  return codigo(m.idTx || (m.src==='m' ? ['mov',m.fecha,normTxt(m.desc),m.monto,n] : [m.hora,m.rut,m.monto,n]).join('|'));
+}
+async function codigo(t) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('frozt|'+t));
   return 'h'+[...new Uint8Array(b)].slice(0,12).map(x=>x.toString(16).padStart(2,'0')).join('');
 }
+// El mismo abono viene en los dos archivos del banco (con fecha contable hasta 5 días después en Saldos y Movimientos).
+// k = código de nombre+monto+fecha: permite reconocerlo sin guardar esos datos
+const masDias = (f,n) => { const d=new Date(f+'T12:00:00'); d.setDate(d.getDate()+n); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+const codK = (quien,monto,fecha) => codigo(['k',palabras(quien).join(' '),monto,fecha].join('|'));
+async function repetidosOtroArchivo(nuevos) {
+  const src=nuevos[0]&&(nuevos[0].src||'t'), rep=new Set(); if(!src) return rep;
+  const otros=[];
+  for(const p of [...pagos,...sinFac]) { if((p.src||'t')===src) continue; if(p.k) otros.push({k:p.k}); else if(p.quien) otros.push({k:await codK(p.quien,p.monto,p.fecha)}); }
+  // aprobados antes de existir k: se reconocen por monto y fecha en la factura
+  const conK=new Set(pagos.filter(p=>p.k).map(p=>p.id)), viejos={};
+  facturas.forEach(f=>(f.pagosBanco||[]).forEach(b=>{ if(conK.has(b.h)||(b.src||'t')===src) return; const v=viejos[b.h]=viejos[b.h]||{monto:0,fecha:b.fecha}; v.monto+=b.monto; }));
+  const lv=Object.values(viejos);
+  for(const m of [...nuevos].sort((a,b)=>a.fecha.localeCompare(b.fecha))) {
+    if(/pago a proveedores/.test(m.quien)) continue;
+    let hallado=false;
+    for(let d=5; d>=0&&!hallado; d--) { const k=await codK(m.quien,m.monto,masDias(m.fecha,src==='m'?-d:5-d)), i=otros.findIndex(o=>o.k===k); if(i>=0){ otros.splice(i,1); hallado=true; } }
+    if(!hallado) { const i=lv.findIndex(v=>{ const dif=Math.round((new Date(m.fecha)-new Date(v.fecha))/864e5)*(src==='m'?1:-1); return v.monto===m.monto&&dif>=0&&dif<=5; }); if(i>=0){ lv.splice(i,1); hallado=true; } }
+    if(hallado) rep.add(m.h);
+  }
+  return rep;
+}
 // Combinaciones de 2 a 5 facturas que suman exacto; se detiene al encontrar dos (ya es ambiguo)
-function sumasExactas(fs, monto) {
+const pagadasSuma = m => facturas.filter(f=>f.estado==='pagado'&&f.total>0&&rutFactura(f)===m.rut&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id)&&cercaPago(f,m));
+const yaVarias = ids => { ids.forEach(i=>cruzar.cerradas.add(i)); return {ya:{num:ids.map(i=>facturas.find(f=>f.id===i).num).join(' y #')}}; };
+function sumasExactas(fs, monto, val=saldo) {
   const r=[], a=fs.slice(0,18);
   const ir=(i,resta,sel)=>{ if(r.length>1) return; if(resta===0&&sel.length>1){ r.push(sel.map(f=>f.id)); return; } if(sel.length>=5) return;
-    for(let k=i;k<a.length;k++) if(saldo(a[k])<=resta) ir(k+1,resta-saldo(a[k]),[...sel,a[k]]); };
+    for(let k=i;k<a.length;k++) if(val(a[k])<=resta) ir(k+1,resta-val(a[k]),[...sel,a[k]]); };
   ir(0,monto,[]); return r;
 }
 // Propone facturas para un movimiento. usadas = facturas ya tomadas por otro pago por aprobar
@@ -968,10 +1029,13 @@ function cruzar(m, usadas) {
   if(suyas.length) {
     const s=sumasExactas(suyas,m.monto);
     if(s.length===1) return rev('El monto es la suma exacta de '+s[0].length+' facturas del cliente',s[0]);
+    const cerc=s.length?[]:pagadasSuma(m), sp=cerc.length>1?sumasExactas(cerc,m.monto,f=>f.total):[];
+    if(sp.length) return yaVarias(sp[0]);
     if(s.length>1) return rev('El monto puede ser la suma de distintas facturas del cliente: elige cuáles',[]);
     return rev('Mismo RUT, pero el monto no coincide con sus facturas',citSuyas.map(f=>f.id));
   }
   if(citSuyas.length) return rev('El comentario nombra la factura, pero es posterior al pago',citSuyas.map(f=>f.id));
+  if(m.rut) { const sp=sumasExactas(pagadasSuma(m),m.monto,f=>f.total); if(sp.length) return yaVarias(sp[0]); }
   if(citadas.length) return rev('El comentario nombra la factura, pero el RUT que paga es otro',citadas.map(f=>f.id));
   const porMonto=abiertas.filter(f=>saldo(f)===m.monto&&previa(f));
   const pal=new Set(normTxt(m.quien).split(' ').filter(w=>w.length>3&&!/^(sociedad|comercial|inversiones|limitada|servicios|alimentos|restaurante|gastronomicas?|gastronomia|distribuidora)$/.test(w)));
@@ -998,12 +1062,15 @@ async function subirCartola(file) {
     hoja['!ref']=XLSX.utils.encode_range({s:{r:0,c:0},e:fin});
     const movs=leerFilasCartola(XLSX.utils.sheet_to_json(hoja,{header:1,raw:true,defval:null}));
     const cont={};
-    for(const m of movs){ const k=[m.hora,m.rut,m.monto].join('|'); cont[k]=(cont[k]||0)+1; m.h=await codigoMov(m,cont[k]); }
+    for(const m of movs){ const k=[m.fecha,m.hora,m.desc||m.rut,m.monto].join('|'); cont[k]=(cont[k]||0)+1; m.h=await codigoMov(m,cont[k]); }
+    for(const m of movs) m.k=await codK(m.quien,m.monto,m.fecha);
     const vistos=new Map(pagos.map(p=>[p.id,p.e])), carga='c'+Date.now(), ahora=new Date().toISOString();
     const usadas=new Set(pagosPend().flatMap(p=>p.facs||[]));
     cruzar.cerradas=new Set();
     const res={nuevos:0,ya:[],antes:0,rech:[],sin:[],propios:0,movs:movs.length};
     const nuevos=movs.filter(m=>{ const e=vistos.get(m.h); if(!e) return true; if(e==='r') res.rech.push(m); else { res.antes++; if(e==='p'){ const p=pagos.find(z=>z.id===m.h); if(!p.hora) p.hora=horaDe(m); } } return false; }).sort((a,b)=>a.fecha.localeCompare(b.fecha));
+    const repes=await repetidosOtroArchivo(nuevos); res.otro=repes.size;
+    for(let i=nuevos.length-1;i>=0;i--) if(repes.has(nuevos[i].h)) nuevos.splice(i,1);
     const agregar=(m,x)=>{ (x.facs||[]).forEach(i=>usadas.add(i)); pagos.push(nuevoPago(m,x,carga,ahora)); res.nuevos++; };
     // primero los seguros, para que un cruce dudoso no les quite su factura
     const resto=[]; nuevos.forEach(m=>{ const antes=new Set(cruzar.cerradas), x=cruzar(m,usadas); if(x&&x.tipo==='calza') agregar(m,x); else { cruzar.cerradas=antes; resto.push(m); } });
@@ -1013,17 +1080,17 @@ async function subirCartola(file) {
     lista.forEach(m=>{ const o=lista.find(q=>q!==m&&q.rut===m.rut&&q.monto===m.monto&&Math.abs(new Date(q.fecha)-new Date(m.fecha))<=5*864e5); const p=o&&pagos.find(z=>z.id===m.h&&z.e==='p'); if(p) { p.tipo='revisar'; p.aviso='Hay otra transferencia igual del mismo pagador el '+fmtD(o.fecha)+': confirma que no sea un pago repetido'; } });
     // la lista guardada se junta con lo nuevo; sale de ella lo que ahora sí cruzó o ya se resolvió
     const leidos=new Set(movs.map(m=>m.h)), resueltos=new Set(pagos.map(p=>p.id));
-    sinFac=[...sinFac.filter(m=>!leidos.has(m.h)&&!resueltos.has(m.h)),...res.sin.map(m=>({h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com}))].sort(masReciente); saveSin();
+    sinFac=[...sinFac.filter(m=>!leidos.has(m.h)&&!resueltos.has(m.h)),...res.sin.map(m=>({h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com,k:m.k,src:m.src||'t'}))].sort(masReciente); saveSin();
     res.rech.sort(masReciente); res.ya.sort((a,b)=>masReciente(a.m,b.m));
     concSesion=res; savePagos(); renderAll();
-    msg.innerHTML=`<div class="alert alert-success"><div>✅ ${res.movs} transferencias leídas: <strong>${res.nuevos} por aprobar</strong>, ${res.ya.length} ya figuraban pagadas, ${res.antes+res.rech.length} revisadas antes, ${res.propios?res.propios+' de la misma empresa (no se listan)':'0 de la misma empresa'} y ${res.sin.length} sin factura asignada. El archivo no quedó guardado.</div></div>`;
+    msg.innerHTML=`<div class="alert alert-success"><div>✅ ${res.movs} abonos leídos: <strong>${res.nuevos} por aprobar</strong>, ${res.ya.length} ya figuraban pagadas, ${res.antes+res.rech.length+res.otro} revisadas antes${res.otro?' ('+res.otro+' venían en el otro archivo del banco)':''}, ${res.propios?res.propios+' de la misma empresa (no se listan)':'0 de la misma empresa'} y ${res.sin.length} sin factura asignada. El archivo no quedó guardado.</div></div>`;
   } catch(e) { msg.innerHTML='<div class="alert alert-danger">❌ '+esc(e.message)+'</div>'; }
   document.getElementById('conc-file').value='';
 }
 // Orden de llegada de las transferencias: la última primero
 const horaDe = m => (String(m.hora||'').match(/(\d{1,2}):(\d{2})/)||[]).slice(1).map(x=>x.padStart(2,'0')).join(':');
 const masReciente = (a,b) => (b.fecha+' '+horaDe(b)).localeCompare(a.fecha+' '+horaDe(a));
-function nuevoPago(m,x,carga,ahora){ return {id:m.h,e:'p',carga,creado:ahora,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,tipo:x.tipo,motivo:x.motivo,facs:x.facs||[]}; }
+function nuevoPago(m,x,carga,ahora){ return {id:m.h,e:'p',carga,creado:ahora,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,tipo:x.tipo,motivo:m.porNombre?x.motivo.replace('Mismo RUT','Mismo nombre (este archivo no trae el RUT)'):x.motivo,facs:x.facs||[],k:m.k,src:m.src||'t'}; }
 function savePagos(){ crmStore.setItem('crm_pagos', JSON.stringify(pagos)); }
 
 // Reparte el monto en las facturas elegidas, de la más antigua a la más nueva
@@ -1046,13 +1113,13 @@ function aprobarPago(id) {
   const porId=new Map(r.partes.map(x=>[x.f.id,x]));
   facturas=facturas.map(f=>{ const x=porId.get(f.id); if(!x) return f;
     const pagado=(f.pagado||0)+x.v, todo=pagado>=f.total;
-    return {...f,pagado:todo?f.total:pagado,estado:todo?'pagado':'porpagar',fechaPago:todo?p.fecha:(f.fechaPago||null),pagosBanco:[...(f.pagosBanco||[]),{h:p.id,monto:x.v,fecha:p.fecha}]}; });
-  pagos=pagos.map(x=>x.id===id?{id,e:'a'}:x);
+    return {...f,pagado:todo?f.total:pagado,estado:todo?'pagado':'porpagar',fechaPago:todo?p.fecha:(f.fechaPago||null),pagosBanco:[...(f.pagosBanco||[]),{h:p.id,monto:x.v,fecha:p.fecha,src:p.src||'t'}]}; });
+  pagos=pagos.map(x=>x.id===id?{id,e:'a',k:x.k,src:x.src}:x);
   registrarActividad('Pago del banco aprobado: '+r.partes.map(x=>'#'+x.f.num).join(', ')); save(); savePagos(); renderAll();
 }
 function rechazarPago(id) {
   const p=pagos.find(x=>x.id===id&&x.e==='p'); if(!p||!confirm('¿Rechazar este pago de '+fmt(p.monto)+' de '+p.quien+'?\nLas facturas no cambian y no se volverá a proponer.')) return;
-  pagos=pagos.map(x=>x.id===id?{id,e:'r'}:x); savePagos(); renderAll();
+  pagos=pagos.map(x=>x.id===id?{id,e:'r',k:x.k,src:x.src}:x); savePagos(); renderAll();
 }
 function deshacerPago(fid,h) {
   const af=facturas.filter(f=>(f.pagosBanco||[]).some(b=>b.h===h));
@@ -1069,7 +1136,7 @@ function eliminarCartola() { concSesion=null; document.getElementById('conc-msg'
 function cambiarFacs(id,fid,quitar){ if(!fid) return; pagos=pagos.map(p=>p.id===id?{...p,facs:quitar?p.facs.filter(x=>x!==fid):[...new Set([...(p.facs||[]),fid])]}:p); savePagos(); renderAll(); }
 function traerRechazado(i) {
   const m=concSesion&&concSesion.rech.splice(i,1)[0]; if(!m) return;
-  pagos=pagos.filter(p=>p.id!==m.h); sinFac=[...sinFac.filter(x=>x.h!==m.h),{h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com}].sort(masReciente);
+  pagos=pagos.filter(p=>p.id!==m.h); sinFac=[...sinFac.filter(x=>x.h!==m.h),{h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com,k:m.k,src:m.src||'t'}].sort(masReciente);
   saveSin(); savePagos(); renderAll();
 }
 function asignarSin(h,fid) {
@@ -1078,7 +1145,7 @@ function asignarSin(h,fid) {
   sinFac=sinFac.filter(x=>x.h!==h); saveSin(); savePagos(); renderAll();
 }
 // Al eliminarlo queda solo el código interno, para que no vuelva a aparecer si se sube la misma cartola
-function eliminarSin(h) { sinFac=sinFac.filter(x=>x.h!==h); pagos=[...pagos.filter(p=>p.id!==h),{id:h,e:'r'}]; saveSin(); savePagos(); renderAll(); }
+function eliminarSin(h) { const m=sinFac.find(x=>x.h===h)||{}; sinFac=sinFac.filter(x=>x.h!==h); pagos=[...pagos.filter(p=>p.id!==h),{id:h,e:'r',k:m.k,src:m.src}]; saveSin(); savePagos(); renderAll(); }
 // Opciones de factura: primero las sugeridas y luego todas por N°, de la más nueva a la más antigua
 function opcionesFactura(lista, puntos, minimo) {
   const n=f=>parseInt(String(f.num||'').replace(/\D/g,''),10)||0, l=[...lista].sort((a,b)=>n(b)-n(a));
@@ -1098,7 +1165,7 @@ function renderConciliar() {
   renderPorAprobar();
   const el=document.getElementById('conc-lista'); if(!el) return;
   const pend=pagosPend().sort(masReciente);
-  document.getElementById('conc-cargas').innerHTML=concSesion?`<div class="hist-row"><span>Cartola en pantalla · ${concSesion.movs} transferencias</span><button class="btn btn-sm btn-danger" onclick="eliminarCartola()" title="Los pagos aprobados y por aprobar se mantienen">🗑 Eliminar cartola</button></div>`:'';
+  document.getElementById('conc-cargas').innerHTML=concSesion?`<div class="hist-row"><span>Cartola en pantalla · ${concSesion.movs} abonos</span><button class="btn btn-sm btn-danger" onclick="eliminarCartola()" title="Los pagos aprobados y por aprobar se mantienen">🗑 Eliminar cartola</button></div>`:'';
   const enUso=new Map(); pend.forEach(p=>(p.facs||[]).forEach(i=>enUso.set(i,p.id)));
   const abiertas=facturas.filter(f=>esPorPagar(f)&&saldo(f)>0), libres=abiertas.filter(f=>!enUso.has(f.id));
   el.innerHTML=pend.map(p=>{
