@@ -516,6 +516,7 @@ tbody tr:hover td { background: #fafaf8; }
           <div id="conc-cargas"></div>
         </div>
         <div id="conc-lista"></div>
+        <div id="conc-sin"></div>
         <div id="conc-sesion"></div>
       </div>
 
@@ -886,6 +887,10 @@ function svgIcon(name) {
 // El archivo se lee en el navegador y NO se guarda. Solo quedan guardados los pagos por aprobar (pagos: e='p')
 // y, de los ya resueltos, un código sin datos del movimiento (e='a' aprobado, e='r' rechazado) para no proponerlos dos veces.
 let pagos = [];
+// Pagos que no se pudieron reconocer: quedan en ESTE navegador (no en la nube) hasta asignarlos o eliminarlos uno por uno
+const SIN_KEY = 'frozt_pagos_sin_factura';
+let sinFac = (()=>{ try{ return JSON.parse(localStorage.getItem(SIN_KEY)||'[]'); }catch(e){ return []; } })();
+function saveSin(){ try{ localStorage.setItem(SIN_KEY, JSON.stringify(sinFac)); }catch(e){} }
 let concSesion = null;   // lo leído del último archivo; se pierde al cerrar la página
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pagosPend = () => pagos.filter(p=>p.e==='p');
@@ -898,6 +903,10 @@ function leerFilasCartola(filas) {
   const norm = filas.map(r=>(r||[]).map(normTxt));
   const h = norm.findIndex(r=>r.some(c=>c==='monto'||c==='abono'||c==='monto abono') && r.some(c=>c.startsWith('fecha')) && r.some(c=>c.includes('rut')));
   if (h<0) throw new Error('No reconozco las columnas. Usa "Consulta Transferencias Recibidas" del banco (con Fecha, Nombre, Rut origen y Monto).');
+  const titulo = norm.slice(0,h).flat().join(' ');
+  const deOrigen = norm[h].some(c=>c.includes('rut')&&c.includes('origen'));
+  const deDestino = norm[h].some(c=>/(rut|nombre|razon social).*(destin|benefici)|benefici|destinatario/.test(c));
+  if (/enviad|realizad|emitid/.test(titulo) || deDestino || (!deOrigen && !titulo.includes('recibidas'))) throw new Error('Este archivo es de transferencias ENVIADAS por la empresa. Baja del banco “Consulta Transferencias Recibidas”. No se cargó nada.');
   const col = (...t) => { for (const x of t) { const i=norm[h].findIndex(c=>c.includes(x)); if(i>=0) return i; } return -1; };
   const iF=col('fecha'), iN=col('nombre','razon social'), iR=col('rut origen','rut'), iM=norm[h].findIndex(c=>c==='monto'||c==='abono'||c==='monto abono'), iI=col('id transaccion','id trans'), iC=col('comentario','glosa','mensaje'), iD=col('moneda');
   let rutPropio='';
@@ -914,6 +923,7 @@ function leerFilasCartola(filas) {
     out.push(m);
   });
   if(!out.length) throw new Error('El archivo no trae transferencias recibidas.');
+  if(out.filter(m=>m.propio).length>out.length/2) throw new Error('Este archivo es de transferencias ENVIADAS por la empresa. Baja del banco “Consulta Transferencias Recibidas”. No se cargó nada.');
   return out;
 }
 async function codigoMov(m, n) {
@@ -985,18 +995,21 @@ async function subirCartola(file) {
     const vistos=new Map(pagos.map(p=>[p.id,p.e])), carga='c'+Date.now(), ahora=new Date().toISOString();
     const usadas=new Set(pagosPend().flatMap(p=>p.facs||[]));
     cruzar.cerradas=new Set();
-    const res={nuevos:0,ya:[],antes:0,rech:[],sin:[],movs:movs.length};
+    const res={nuevos:0,ya:[],antes:0,rech:[],sin:[],propios:0,movs:movs.length};
     const nuevos=movs.filter(m=>{ const e=vistos.get(m.h); if(!e) return true; if(e==='r') res.rech.push(m); else { res.antes++; if(e==='p'){ const p=pagos.find(z=>z.id===m.h); if(!p.hora) p.hora=horaDe(m); } } return false; }).sort((a,b)=>a.fecha.localeCompare(b.fecha));
     const agregar=(m,x)=>{ (x.facs||[]).forEach(i=>usadas.add(i)); pagos.push(nuevoPago(m,x,carga,ahora)); res.nuevos++; };
     // primero los seguros, para que un cruce dudoso no les quite su factura
     const resto=[]; nuevos.forEach(m=>{ const antes=new Set(cruzar.cerradas), x=cruzar(m,usadas); if(x&&x.tipo==='calza') agregar(m,x); else { cruzar.cerradas=antes; resto.push(m); } });
-    resto.forEach(m=>{ const x=cruzar(m,usadas); if(!x) res.sin.push(m); else if(x.ya) res.ya.push({m,num:x.ya.num}); else agregar(m,x); });
+    resto.forEach(m=>{ const x=cruzar(m,usadas); if(!x) { if(m.propio) res.propios++; else res.sin.push(m); } else if(x.ya) res.ya.push({m,num:x.ya.num}); else agregar(m,x); });
     // dos transferencias iguales del mismo pagador en pocos días: avisar
     const lista=movs.filter(m=>!m.propio);
     lista.forEach(m=>{ const o=lista.find(q=>q!==m&&q.rut===m.rut&&q.monto===m.monto&&Math.abs(new Date(q.fecha)-new Date(m.fecha))<=5*864e5); const p=o&&pagos.find(z=>z.id===m.h&&z.e==='p'); if(p) { p.tipo='revisar'; p.aviso='Hay otra transferencia igual del mismo pagador el '+fmtD(o.fecha)+': confirma que no sea un pago repetido'; } });
-    res.sin.sort(masReciente); res.rech.sort(masReciente); res.ya.sort((a,b)=>masReciente(a.m,b.m));
+    // la lista guardada se junta con lo nuevo; sale de ella lo que ahora sí cruzó o ya se resolvió
+    const leidos=new Set(movs.map(m=>m.h)), resueltos=new Set(pagos.map(p=>p.id));
+    sinFac=[...sinFac.filter(m=>!leidos.has(m.h)&&!resueltos.has(m.h)),...res.sin.map(m=>({h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com}))].sort(masReciente); saveSin();
+    res.rech.sort(masReciente); res.ya.sort((a,b)=>masReciente(a.m,b.m));
     concSesion=res; savePagos(); renderAll();
-    msg.innerHTML=`<div class="alert alert-success"><div>✅ ${res.movs} transferencias leídas: <strong>${res.nuevos} por aprobar</strong>, ${res.ya.length} ya figuraban pagadas, ${res.antes+res.rech.length} revisadas antes y ${res.sin.length} sin factura. El archivo no quedó guardado.</div></div>`;
+    msg.innerHTML=`<div class="alert alert-success"><div>✅ ${res.movs} transferencias leídas: <strong>${res.nuevos} por aprobar</strong>, ${res.ya.length} ya figuraban pagadas, ${res.antes+res.rech.length} revisadas antes, ${res.propios?res.propios+' de la misma empresa (no se listan)':'0 de la misma empresa'} y ${res.sin.length} sin factura asignada. El archivo no quedó guardado.</div></div>`;
   } catch(e) { msg.innerHTML='<div class="alert alert-danger">❌ '+esc(e.message)+'</div>'; }
   document.getElementById('conc-file').value='';
 }
@@ -1045,14 +1058,20 @@ function deshacerPago(fid,h) {
 // Al devolver a mano una factura a "por pagar", sus pagos del banco quedan libres para proponerse otra vez
 function liberarBanco(f){ const hs=(f.pagosBanco||[]).map(b=>b.h); if(!hs.length) return; const enOtra=h=>facturas.some(x=>x.id!==f.id&&(x.pagosBanco||[]).some(b=>b.h===h)); pagos=pagos.filter(p=>!(hs.includes(p.id)&&!enOtra(p.id))); savePagos(); }
 // Quita de la pantalla los movimientos leídos. Lo aprobado y lo que está por aprobar no se toca.
-function eliminarCartola() { concSesion=null; document.getElementById('conc-msg').innerHTML='<div class="alert alert-info">Cartola eliminada. Los pagos aprobados y por aprobar se mantienen.</div>'; renderConciliar(); }
+function eliminarCartola() { concSesion=null; document.getElementById('conc-msg').innerHTML='<div class="alert alert-info">Cartola eliminada. Los pagos aprobados, por aprobar y sin factura asignada se mantienen.</div>'; renderConciliar(); }
 function cambiarFacs(id,fid,quitar){ if(!fid) return; pagos=pagos.map(p=>p.id===id?{...p,facs:quitar?p.facs.filter(x=>x!==fid):[...new Set([...(p.facs||[]),fid])]}:p); savePagos(); renderAll(); }
-function traerASesion(tipo,i) {
-  const l=concSesion&&concSesion[tipo]; if(!l||!l[i]) return; const m=l.splice(i,1)[0];
-  pagos=pagos.filter(p=>p.id!==m.h);
-  const carga=pagosPend().map(p=>p.carga).sort().pop()||'c'+Date.now();
-  pagos.push(nuevoPago(m,{tipo:'revisar',motivo:'Lo agregaste a mano: elige la factura',facs:[]},carga,new Date().toISOString())); savePagos(); renderAll();
+function traerRechazado(i) {
+  const m=concSesion&&concSesion.rech.splice(i,1)[0]; if(!m) return;
+  pagos=pagos.filter(p=>p.id!==m.h); sinFac=[...sinFac.filter(x=>x.h!==m.h),{h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com}].sort(masReciente);
+  saveSin(); savePagos(); renderAll();
 }
+function asignarSin(h,fid) {
+  const m=sinFac.find(x=>x.h===h); if(!m||!fid) return;
+  pagos=pagos.filter(p=>p.id!==h); pagos.push(nuevoPago(m,{tipo:'revisar',motivo:'Factura elegida por ti',facs:[fid]},'c'+Date.now(),new Date().toISOString()));
+  sinFac=sinFac.filter(x=>x.h!==h); saveSin(); savePagos(); renderAll();
+}
+// Al eliminarlo queda solo el código interno, para que no vuelva a aparecer si se sube la misma cartola
+function eliminarSin(h) { sinFac=sinFac.filter(x=>x.h!==h); pagos=[...pagos.filter(p=>p.id!==h),{id:h,e:'r'}]; saveSin(); savePagos(); renderAll(); }
 function irConciliar(){ showView('conciliar',document.querySelector('.nav-item[data-label="Conciliar pagos"]')); }
 
 function renderPorAprobar() {
@@ -1089,10 +1108,17 @@ function renderConciliar() {
       </div></div>`; }).join('') || '<div class="empty-state"><div class="empty-icon">🏦</div><p>No hay pagos por aprobar.</p></div>';
   const s=concSesion, fila=(m,extra)=>`<div class="hist-row" style="gap:10px"><span>${fmtD(m.fecha)} · ${esc(m.quien)}${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><span style="white-space:nowrap"><strong>${fmt(m.monto)}</strong> ${extra||''}</span></div>`;
   const bloque=(t,l)=>l.length?`<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">${t} (${l.length})</summary><div style="margin-top:8px">${l.join('')}</div></details>`:'';
-  document.getElementById('conc-sesion').innerHTML=!s?'':'<div style="font-size:12px;color:var(--text3);margin-top:20px">Lo siguiente solo se ve ahora: no se guarda y desaparece al cerrar o recargar.</div>'
-    +bloque('Sin factura por pagar',s.sin.map((m,i)=>fila(m,`<button class="btn btn-sm" onclick="traerASesion('sin',${i})">Asignar a factura</button>`)))
+  const libres=abiertas.filter(f=>!enUso.has(f.id)).sort((a,b)=>nombreFactura(a).localeCompare(nombreFactura(b)));
+  document.getElementById('conc-sin').innerHTML=!sinFac.length?'':`<div class="card" style="margin-top:16px"><div class="card-title">Pagos sin factura asignada (${sinFac.length})</div>
+    <div style="font-size:12px;color:var(--text2);margin:4px 0 8px">No se pudieron reconocer. Asígnales una factura o elimínalos. Se mantienen aquí, solo en este computador, hasta que lo decidas.</div>
+    ${sinFac.map(m=>{ const w=normTxt(m.quien).split(' ').filter(x=>x.length>3), pt=f=>(saldo(f)===m.monto?2:0)+(normTxt(nombreFactura(f)).split(' ').some(x=>w.includes(x))?1:0);
+      const op=libres.map(f=>[pt(f),f]).sort((a,b)=>b[0]-a[0]);
+      return `<div class="hist-row" style="gap:10px;flex-wrap:wrap"><span style="flex:1;min-width:220px">${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · <strong>${esc(m.quien)}</strong>${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><strong style="white-space:nowrap">${fmt(m.monto)}</strong>
+        <select class="btn btn-sm" style="max-width:230px" onchange="asignarSin('${m.h}',this.value)"><option value="">Asignar a factura…</option>${op.map(([p,f])=>`<option value="${esc(f.id)}">${p?'★ ':''}#${esc(f.num||'—')} ${esc(nombreFactura(f))} — ${fmt(saldo(f))}</option>`).join('')}</select>
+        <button class="btn btn-sm btn-danger" onclick="eliminarSin('${m.h}')">Eliminar</button></div>`; }).join('')}</div>`;
+  document.getElementById('conc-sesion').innerHTML=!s||!(s.ya.length+s.rech.length)?'':'<div style="font-size:12px;color:var(--text3);margin-top:20px">Lo siguiente solo se ve ahora: no se guarda y desaparece al cerrar o recargar.</div>'
     +bloque('Ya figuraban pagadas en Cobranza',s.ya.map(x=>fila(x.m,'→ #'+esc(x.num||'—'))))
-    +bloque('Rechazados antes',s.rech.map((m,i)=>fila(m,`<button class="btn btn-sm" onclick="traerASesion('rech',${i})">Volver a revisar</button>`)));
+    +bloque('Rechazados o eliminados antes',s.rech.map((m,i)=>fila(m,`<button class="btn btn-sm" onclick="traerRechazado(${i})">Volver a revisar</button>`)));
 }
 
 // ── VIEWS ─────────────────────────────────────────────
