@@ -1038,11 +1038,8 @@ function deshacerPago(fid,h) {
 }
 // Al devolver a mano una factura a "por pagar", sus pagos del banco quedan libres para proponerse otra vez
 function liberarBanco(f){ const hs=(f.pagosBanco||[]).map(b=>b.h); if(!hs.length) return; const enOtra=h=>facturas.some(x=>x.id!==f.id&&(x.pagosBanco||[]).some(b=>b.h===h)); pagos=pagos.filter(p=>!(hs.includes(p.id)&&!enOtra(p.id))); savePagos(); }
-function eliminarCarga(carga) {
-  const n=pagosPend().filter(p=>p.carga===carga).length;
-  if(!confirm('¿Eliminar esta cartola?\nSe borran sus '+n+' pagos por aprobar. Lo ya aprobado queda igual en las facturas.')) return;
-  pagos=pagos.filter(p=>!(p.e==='p'&&p.carga===carga)); concSesion=null; document.getElementById('conc-msg').innerHTML=''; savePagos(); renderAll();
-}
+// Quita de la pantalla los movimientos leídos. Lo aprobado y lo que está por aprobar no se toca.
+function eliminarCartola() { concSesion=null; document.getElementById('conc-msg').innerHTML='<div class="alert alert-info">Cartola eliminada. Los pagos aprobados y por aprobar se mantienen.</div>'; renderConciliar(); }
 function cambiarFacs(id,fid,quitar){ if(!fid) return; pagos=pagos.map(p=>p.id===id?{...p,facs:quitar?p.facs.filter(x=>x!==fid):[...new Set([...(p.facs||[]),fid])]}:p); savePagos(); renderAll(); }
 function traerASesion(tipo,i) {
   const l=concSesion&&concSesion[tipo]; if(!l||!l[i]) return; const m=l.splice(i,1)[0];
@@ -1062,9 +1059,7 @@ function renderConciliar() {
   renderPorAprobar();
   const el=document.getElementById('conc-lista'); if(!el) return;
   const pend=pagosPend().sort((a,b)=>(a.tipo==='calza'?0:1)-(b.tipo==='calza'?0:1)||String(b.fecha).localeCompare(a.fecha));
-  const cargas=[...new Set(pend.map(p=>p.carga))].sort().reverse();
-  document.getElementById('conc-cargas').innerHTML=cargas.map(c=>{ const d=new Date(+c.slice(1)), n=pend.filter(p=>p.carga===c).length;
-    return `<div class="hist-row"><span>Cartola subida el ${d.toLocaleDateString('es-CL')} a las ${d.toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit'})} · ${n} por aprobar</span><button class="btn btn-sm btn-danger" onclick="eliminarCarga('${esc(c)}')">🗑 Eliminar cartola</button></div>`; }).join('');
+  document.getElementById('conc-cargas').innerHTML=concSesion?`<div class="hist-row"><span>Cartola en pantalla · ${concSesion.movs} transferencias</span><button class="btn btn-sm btn-danger" onclick="eliminarCartola()" title="Los pagos aprobados y por aprobar se mantienen">🗑 Eliminar cartola</button></div>`:'';
   const enUso=new Map(); pend.forEach(p=>(p.facs||[]).forEach(i=>enUso.set(i,p.id)));
   const abiertas=facturas.filter(f=>esPorPagar(f)&&saldo(f)>0);
   el.innerHTML=pend.map(p=>{
