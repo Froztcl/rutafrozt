@@ -907,10 +907,13 @@ function rutPorNombre(quien) {
   if(!_nombres) { _nombres=[]; const v=new Set(); const add=(n,r)=>{ const k=n+'|'+r; if(!n||!r||v.has(k)) return; v.add(k); const w=[...new Set(palabras(n))]; if(w.length) _nombres.push([w,r]); };
     clientes.forEach(c=>add(c.nombre,cleanRut(c.rut))); facturas.forEach(f=>add(f.clienteNombre,rutFactura(f))); }
   const q=[...new Set(palabras(quien))]; if(!q.length) return '';
+  // tolera una letra final de diferencia en palabras largas (Colosso / Colossos)
+  const mismo=(a,b)=>a===b||(Math.min(a.length,b.length)>=6&&Math.abs(a.length-b.length)===1&&(a.startsWith(b)||b.startsWith(a)));
+  const en=(x,l)=>l.some(y=>mismo(x,y));
   const largo=w=>w.length>1||w[0].length>=5;
-  const igual=new Set(_nombres.filter(([w])=>w.length===q.length&&w.every(x=>q.includes(x))).map(x=>x[1]));
+  const igual=new Set(_nombres.filter(([w])=>w.length===q.length&&w.every(x=>en(x,q))).map(x=>x[1]));
   if(igual.size) return igual.size===1?[...igual][0]:'';
-  const cont=new Set(_nombres.filter(([w])=>(largo(w)&&w.every(x=>q.includes(x)))||(largo(q)&&q.every(x=>w.includes(x)))).map(x=>x[1]));
+  const cont=new Set(_nombres.filter(([w])=>(largo(w)&&w.every(x=>en(x,q)))||(largo(q)&&q.every(x=>en(x,w)))).map(x=>x[1]));
   return cont.size===1?[...cont][0]:'';
 }
 // "Saldos y Movimientos" del banco: se toman solo los abonos; los cargos y saldos se ignoran
