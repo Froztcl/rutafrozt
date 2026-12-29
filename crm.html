@@ -272,6 +272,7 @@ tbody tr:hover td { background: #fafaf8; }
 .f-amount-item .val.green { color: var(--green); }
 .f-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 
+.stat-card.elegida { border-color: var(--green) !important; box-shadow: 0 0 0 2px var(--green-light); }
 .f-card.pago-amarillo { background: #fefce8; border-color: #facc15; }
 @media (max-width: 1000px) { .stats-grid { grid-template-columns: repeat(2,1fr) !important; } }
 
@@ -373,10 +374,10 @@ tbody tr:hover td { background: #fafaf8; }
       <!-- DASHBOARD -->
       <div class="view active" id="view-dashboard">
         <div class="stats-grid" style="grid-template-columns:repeat(4,1fr)">
-          <div class="stat-card" onclick="irCobranzaFiltro('porpagar')" style="cursor:pointer">
+          <div class="stat-card dash-caja" id="caja-todo" onclick="verEnDash('todo')" style="cursor:pointer">
             <div class="stat-label">Total por cobrar</div>
             <div class="stat-val amber" id="s-monto" style="font-size:20px;margin-top:4px">$0</div>
-            <div class="stat-change">↗ Ver facturas por pagar</div>
+            <div class="stat-change">↓ Facturas y boletas</div>
           </div>
           <div class="stat-card" onclick="irConciliar()" style="cursor:pointer;background:#fefce8;border-color:#facc15">
             <div class="stat-label" style="color:#854d0e">Pagado por aprobar</div>
@@ -394,11 +395,16 @@ tbody tr:hover td { background: #fafaf8; }
             <div class="stat-change">↗ HORECA registrados</div>
           </div>
         </div>
-        <div class="stats-grid" style="grid-template-columns:repeat(3,1fr);margin-top:-4px">
-          <div class="stat-card" onclick="irCobranzaFiltro('porpagar')" style="cursor:pointer">
-            <div class="stat-label">Facturas por pagar</div>
-            <div class="stat-val amber" id="s-emitidas">0</div>
-            <div class="stat-change">↗ Sin gestión de cobro</div>
+        <div class="stats-grid" style="grid-template-columns:repeat(4,1fr);margin-top:-4px">
+          <div class="stat-card dash-caja" id="caja-facturas" onclick="verEnDash('facturas')" style="cursor:pointer">
+            <div class="stat-label">Total facturas</div>
+            <div class="stat-val amber" id="s-monto-fa" style="font-size:20px;margin-top:4px">$0</div>
+            <div class="stat-change">↓ <span id="s-emitidas">0</span> por cobrar</div>
+          </div>
+          <div class="stat-card dash-caja" id="caja-boletas" onclick="verEnDash('boletas')" style="cursor:pointer">
+            <div class="stat-label">Total boletas</div>
+            <div class="stat-val amber" id="s-monto-bo" style="font-size:20px;margin-top:4px">$0</div>
+            <div class="stat-change">↓ <span id="s-n-bo">0</span> por cobrar</div>
           </div>
           <div class="stat-card" onclick="irCobranzaFiltro('sinvincular')" style="cursor:pointer">
             <div class="stat-label">Sin vincular</div>
@@ -411,10 +417,10 @@ tbody tr:hover td { background: #fafaf8; }
             <div class="stat-change">↗ Ver incobrables</div>
           </div>
         </div>
-        <div class="section-title" style="margin-bottom:10px">Responsables — Por cobrar</div>
+        <div class="section-title" style="margin-bottom:10px">Responsables — Facturas por cobrar</div>
         <div id="responsables-cards" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px"></div>
         <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-          <span>Últimas facturas</span>
+          <span id="dash-titulo">Últimas facturas</span>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <select id="dash-responsable" onchange="renderDashboard()" style="font-size:12px;border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;background:var(--surface);color:var(--text);outline:none;font-family:inherit">
               <option value="">Todos los responsables</option>
@@ -528,10 +534,11 @@ tbody tr:hover td { background: #fafaf8; }
             <option value="">Todos los estados</option>
             <option value="porcobrar">Por cobrar</option>
             <option value="cobrada">Cobrada</option>
+            <option value="anulada">Anulada</option>
           </select>
           <button class="btn btn-primary" onclick="openModalBoleta()">+ Nueva boleta</button>
         </div>
-        <div class="alert alert-info" style="margin-bottom:14px">📎 <div>Sube el PDF de la boleta y el sistema extrae los datos automáticamente. Las boletas entran siempre como <strong>Por cobrar</strong>.</div></div>
+        <div class="alert alert-info" style="margin-bottom:14px">📎 <div>Las boletas hechas en Bsale entran solas como <strong>Por cobrar</strong> desde el 1 de diciembre de 2026. Las de la tienda Shopify no, porque se pagan en la web. También puedes agregar una a mano o con su PDF.</div></div>
         <div id="lista-boletas"></div>
         <div id="empty-boletas" class="empty-state" style="display:none"><div class="empty-icon">🧾</div><p>Sin boletas registradas.</p></div>
       </div>
@@ -893,6 +900,10 @@ let sinFac = (()=>{ try{ return JSON.parse(localStorage.getItem(SIN_KEY)||'[]');
 function saveSin(){ try{ localStorage.setItem(SIN_KEY, JSON.stringify(sinFac)); }catch(e){} }
 let concSesion = null;   // lo leído del último archivo; se pierde al cerrar la página
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Las boletas se ven como un documento más para cruzar pagos (d._bo = es boleta)
+const verBoleta = b => ({...b,_bo:true,clienteId:'',clienteRut:b.rut||'',clienteNombre:b.cliente||'Sin nombre',total:+b.total||0,estado:b.estado==='porcobrar'?'porpagar':b.estado==='cobrada'?'pagado':'incobrable'});
+const documentos = () => [...facturas,...boletas.map(verBoleta)];
+const etq = d => (d._bo?'Boleta ':'#')+(d.num||'—');
 const pagosPend = () => pagos.filter(p=>p.e==='p');
 const pagoDeFactura = fid => pagosPend().find(p=>(p.facs||[]).includes(fid));
 const normTxt = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
@@ -905,7 +916,7 @@ const palabras = n => normTxt(n).split(' ').filter(w=>w&&!GENERICAS.test(w));
 let _nombres = null;
 function rutPorNombre(quien) {
   if(!_nombres) { _nombres=[]; const v=new Set(); const add=(n,r)=>{ const k=n+'|'+r; if(!n||!r||v.has(k)) return; v.add(k); const w=[...new Set(palabras(n))]; if(w.length) _nombres.push([w,r]); };
-    clientes.forEach(c=>add(c.nombre,cleanRut(c.rut))); facturas.forEach(f=>add(f.clienteNombre,rutFactura(f))); }
+    clientes.forEach(c=>add(c.nombre,cleanRut(c.rut))); documentos().forEach(f=>add(f.clienteNombre,rutFactura(f))); }
   const q=[...new Set(palabras(quien))]; if(!q.length) return '';
   // tolera una letra final de diferencia en palabras largas (Colosso / Colossos)
   const mismo=(a,b)=>a===b||(Math.min(a.length,b.length)>=6&&Math.abs(a.length-b.length)===1&&(a.startsWith(b)||b.startsWith(a)));
@@ -927,7 +938,7 @@ function leerMovimientos(filas, norm, h) {
     if(!fecha||monto<=0) return;
     const d=String(r[iD]||'').trim(), pr=d.match(/^pago:.*?\s0*(\d{6,9}[\dk])$/i);
     const m={fecha,hora:'',monto,com:'',idTx:'',src:'m',desc:d,rut:'',quien:d.replace(/^traspaso de:\s*/i,'')};
-    if(pr) { m.rut=pr[1].toLowerCase(); const f=facturas.find(x=>rutFactura(x)===m.rut); m.quien=(f?nombreFactura(f):'RUT '+m.rut.slice(0,-1)+'-'+m.rut.slice(-1).toUpperCase())+' (pago a proveedores)'; }
+    if(pr) { m.rut=pr[1].toLowerCase(); const f=documentos().find(x=>rutFactura(x)===m.rut); m.quien=(f?nombreFactura(f):'RUT '+m.rut.slice(0,-1)+'-'+m.rut.slice(-1).toUpperCase())+' (pago a proveedores)'; }
     else { m.rut=rutPorNombre(m.quien); m.porNombre=!!m.rut; }
     m.propio=!!empresa&&palabras(m.quien).join(' ')===empresa;
     out.push(m);
@@ -982,7 +993,7 @@ async function repetidosOtroArchivo(nuevos) {
   for(const p of [...pagos,...sinFac]) { if((p.src||'t')===src) continue; if(p.k) otros.push({k:p.k}); else if(p.quien) otros.push({k:await codK(p.quien,p.monto,p.fecha)}); }
   // aprobados antes de existir k: se reconocen por monto y fecha en la factura
   const conK=new Set(pagos.filter(p=>p.k).map(p=>p.id)), viejos={};
-  facturas.forEach(f=>(f.pagosBanco||[]).forEach(b=>{ if(conK.has(b.h)||(b.src||'t')===src) return; const v=viejos[b.h]=viejos[b.h]||{monto:0,fecha:b.fecha}; v.monto+=b.monto; }));
+  documentos().forEach(f=>(f.pagosBanco||[]).forEach(b=>{ if(conK.has(b.h)||(b.src||'t')===src) return; const v=viejos[b.h]=viejos[b.h]||{monto:0,fecha:b.fecha}; v.monto+=b.monto; }));
   const lv=Object.values(viejos);
   for(const m of [...nuevos].sort((a,b)=>a.fecha.localeCompare(b.fecha))) {
     if(/pago a proveedores/.test(m.quien)) continue;
@@ -994,8 +1005,8 @@ async function repetidosOtroArchivo(nuevos) {
   return rep;
 }
 // Combinaciones de 2 a 5 facturas que suman exacto; se detiene al encontrar dos (ya es ambiguo)
-const pagadasSuma = m => facturas.filter(f=>f.estado==='pagado'&&f.total>0&&rutFactura(f)===m.rut&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id)&&cercaPago(f,m));
-const yaVarias = ids => { ids.forEach(i=>cruzar.cerradas.add(i)); return {ya:{num:ids.map(i=>facturas.find(f=>f.id===i).num).join(' y #')}}; };
+const pagadasSuma = m => documentos().filter(f=>f.estado==='pagado'&&f.total>0&&rutFactura(f)===m.rut&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id)&&cercaPago(f,m));
+const yaVarias = ids => { ids.forEach(i=>cruzar.cerradas.add(i)); return {ya:{et:ids.map(i=>etq(documentos().find(f=>f.id===i))).join(' y ')}}; };
 function sumasExactas(fs, monto, val=saldo) {
   const r=[], a=fs.slice(0,18);
   const ir=(i,resta,sel)=>{ if(r.length>1) return; if(resta===0&&sel.length>1){ r.push(sel.map(f=>f.id)); return; } if(sel.length>=5) return;
@@ -1004,11 +1015,12 @@ function sumasExactas(fs, monto, val=saldo) {
 }
 // Propone facturas para un movimiento. usadas = facturas ya tomadas por otro pago por aprobar
 function cruzar(m, usadas) {
-  const abiertas = facturas.filter(f=>esPorPagar(f)&&saldo(f)>0&&!usadas.has(f.id)).sort((a,b)=>(parseFecha(a.fecha)||'').localeCompare(parseFecha(b.fecha)||''));
+  const docs = documentos();
+  const abiertas = docs.filter(f=>esPorPagar(f)&&saldo(f)>0&&!usadas.has(f.id)).sort((a,b)=>(parseFecha(a.fecha)||'').localeCompare(parseFecha(b.fecha)||''));
   const nums = (m.com.match(/\d{3,6}/g)||[]).map(x=>x.replace(/^0+/,''));
   const numDe = f => String(f.num||'').replace(/\D/g,'').replace(/^0+/,'');
   // un pago no se propone para facturas emitidas después de él (salvo que el comentario la nombre)
-  const previa = f => (parseFecha(f.fecha)||'')<=m.fecha;
+  const previa = f => (parseFecha(f.fecha)||'')<=(f._bo?masDias(m.fecha,3):m.fecha);   // la boleta se suele emitir justo después del pago
   const suyasTodas = m.rut ? abiertas.filter(f=>rutFactura(f)===m.rut) : [], suyas = suyasTodas.filter(previa);
   const rev = (motivo,facs)=>({tipo:'revisar',motivo,facs});
   if(m.propio) return null;
@@ -1016,22 +1028,22 @@ function cruzar(m, usadas) {
   const citSuyas = citadas.filter(f=>suyasTodas.includes(f));
   if(citSuyas.length && citSuyas.every(previa) && citSuyas.reduce((s,f)=>s+saldo(f),0)===m.monto) return {tipo:'calza',motivo:'Mismo RUT, monto exacto y el comentario nombra la factura',facs:citSuyas.map(f=>f.id)};
   // pagadas que todavía no tienen una transferencia asociada; el RUT puede ser otro (el dueño paga desde su cuenta personal)
-  const pagadas = facturas.filter(f=>f.estado==='pagado'&&f.total===m.monto&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id));
+  const pagadas = docs.filter(f=>f.estado==='pagado'&&f.total===m.monto&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id));
   const nombrada = nums.length && !citadas.length && pagadas.find(f=>nums.includes(numDe(f)));
   if(nombrada) { cruzar.cerradas.add(nombrada.id); return {ya:nombrada}; }
-  const cerrada = m.rut && facturas.find(f=>f.estado==='pagado'&&rutFactura(f)===m.rut&&f.total===m.monto&&f.fechaPago&&Math.abs(new Date(parseFecha(f.fechaPago))-new Date(m.fecha))<=10*864e5&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id));
+  const cerrada = m.rut && docs.find(f=>f.estado==='pagado'&&rutFactura(f)===m.rut&&f.total===m.monto&&f.fechaPago&&Math.abs(new Date(parseFecha(f.fechaPago))-new Date(m.fecha))<=10*864e5&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id));
   const iguales = suyas.filter(f=>saldo(f)===m.monto);
   if(cerrada && !citSuyas.length) {
     if(!iguales.length) { cruzar.cerradas.add(cerrada.id); return {ya:cerrada}; }
-    return rev('Hay una factura por pagar de ese monto, pero la #'+(cerrada.num||'—')+' por lo mismo ya figura pagada en esos días: revisa cuál es',[iguales[0].id]);
+    return rev('Hay una factura por pagar de ese monto, pero la '+etq(cerrada)+' por lo mismo ya figura pagada en esos días: revisa cuál es',[iguales[0].id]);
   }
   if(iguales.length===1) {
     return {tipo:'calza',motivo:'Mismo RUT y monto exacto',facs:[iguales[0].id]};
   }
-  if(iguales.length>1) return rev('El cliente tiene '+iguales.length+' facturas por ese mismo monto: propongo la más antigua',[iguales[0].id]);
+  if(iguales.length>1) return rev('El cliente tiene '+iguales.length+' documentos por ese mismo monto: propongo la más antigua',[iguales[0].id]);
   if(suyas.length) {
     const s=sumasExactas(suyas,m.monto);
-    if(s.length===1) return rev('El monto es la suma exacta de '+s[0].length+' facturas del cliente',s[0]);
+    if(s.length===1) return rev('El monto es la suma exacta de '+s[0].length+' documentos del cliente',s[0]);
     const cerc=s.length?[]:pagadasSuma(m), sp=cerc.length>1?sumasExactas(cerc,m.monto,f=>f.total):[];
     if(sp.length) return yaVarias(sp[0]);
     if(s.length>1) return rev('El monto puede ser la suma de distintas facturas del cliente: elige cuáles',[]);
@@ -1077,7 +1089,7 @@ async function subirCartola(file) {
     const agregar=(m,x)=>{ (x.facs||[]).forEach(i=>usadas.add(i)); pagos.push(nuevoPago(m,x,carga,ahora)); res.nuevos++; };
     // primero los seguros, para que un cruce dudoso no les quite su factura
     const resto=[]; nuevos.forEach(m=>{ const antes=new Set(cruzar.cerradas), x=cruzar(m,usadas); if(x&&x.tipo==='calza') agregar(m,x); else { cruzar.cerradas=antes; resto.push(m); } });
-    resto.forEach(m=>{ const x=cruzar(m,usadas); if(!x) { if(m.propio) res.propios++; else res.sin.push(m); } else if(x.ya) res.ya.push({m,num:x.ya.num}); else agregar(m,x); });
+    resto.forEach(m=>{ const x=cruzar(m,usadas); if(!x) { if(m.propio) res.propios++; else res.sin.push(m); } else if(x.ya) res.ya.push({m,num:x.ya.et||etq(x.ya)}); else agregar(m,x); });
     // dos transferencias iguales del mismo pagador en pocos días: avisar
     const lista=movs.filter(m=>!m.propio);
     lista.forEach(m=>{ const o=lista.find(q=>q!==m&&q.rut===m.rut&&q.monto===m.monto&&Math.abs(new Date(q.fecha)-new Date(m.fecha))<=5*864e5); const p=o&&pagos.find(z=>z.id===m.h&&z.e==='p'); if(p) { p.tipo='revisar'; p.aviso='Hay otra transferencia igual del mismo pagador el '+fmtD(o.fecha)+': confirma que no sea un pago repetido'; } });
@@ -1099,41 +1111,45 @@ function savePagos(){ crmStore.setItem('crm_pagos', JSON.stringify(pagos)); }
 // Reparte el monto en las facturas elegidas, de la más antigua a la más nueva
 function repartir(p) {
   let resta=p.monto; const partes=[], problemas=[];
-  (p.facs||[]).map(id=>facturas.find(f=>f.id===id)).filter(Boolean).sort((a,b)=>(parseFecha(a.fecha)||'').localeCompare(parseFecha(b.fecha)||'')).forEach(f=>{
-    if(!esPorPagar(f)) { problemas.push('La factura #'+(f.num||'—')+' ya no está por pagar'); return; }
-    if((f.ncRevisar||[]).length) problemas.push('La factura #'+(f.num||'—')+' tiene una nota de crédito por revisar: respóndela primero en Cobranza');
+  (p.facs||[]).map(id=>documentos().find(f=>f.id===id)).filter(Boolean).sort((a,b)=>(parseFecha(a.fecha)||'').localeCompare(parseFecha(b.fecha)||'')).forEach(f=>{
+    if(!esPorPagar(f)) { problemas.push(''+etq(f)+' ya no está por pagar'); return; }
+    if((f.ncRevisar||[]).length) problemas.push(''+etq(f)+' tiene una nota de crédito por revisar: respóndela primero en Cobranza');
     const v=Math.min(resta,saldo(f)); resta-=v; partes.push({f,v,queda:saldo(f)-v});
   });
   if(partes.some(x=>x.v<=0)) problemas.push('El monto no alcanza para todas las facturas elegidas: quita alguna');
-  if(!partes.length) problemas.push('Elige a qué factura corresponde');
+  if(!partes.length) problemas.push('Elige a qué factura o boleta corresponde');
   return {partes,resta,problemas};
 }
 function aprobarPago(id) {
   const p=pagos.find(x=>x.id===id&&x.e==='p'); if(!p) return;
   const r=repartir(p); if(r.problemas.length){ alert(r.problemas.join('\n')); return; }
-  const det=r.partes.map(x=>'#'+(x.f.num||'—')+' '+nombreFactura(x.f)+': '+fmt(x.v)+(x.queda?' (queda debiendo '+fmt(x.queda)+')':' → PAGADA')).join('\n');
+  const det=r.partes.map(x=>etq(x.f)+' '+nombreFactura(x.f)+': '+fmt(x.v)+(x.queda?' (queda debiendo '+fmt(x.queda)+')':' → PAGADA')).join('\n');
   if(!confirm('Aprobar pago de '+fmt(p.monto)+' del '+fmtD(p.fecha)+'\n'+p.quien+'\n\n'+det+(r.resta?'\n\n⚠️ Sobran '+fmt(r.resta)+' que no quedarán registrados en ninguna factura.':'')+(p.aviso?'\n\n⚠️ '+p.aviso:''))) return;
   const porId=new Map(r.partes.map(x=>[x.f.id,x]));
   facturas=facturas.map(f=>{ const x=porId.get(f.id); if(!x) return f;
     const pagado=(f.pagado||0)+x.v, todo=pagado>=f.total;
     return {...f,pagado:todo?f.total:pagado,estado:todo?'pagado':'porpagar',fechaPago:todo?p.fecha:(f.fechaPago||null),pagosBanco:[...(f.pagosBanco||[]),{h:p.id,monto:x.v,fecha:p.fecha,src:p.src||'t'}]}; });
+  boletas=boletas.map(b=>{ const x=porId.get(b.id); if(!x) return b;
+    const pagado=(b.pagado||0)+x.v, todo=pagado>=b.total;
+    return {...b,pagado:todo?b.total:pagado,estado:todo?'cobrada':'porcobrar',fechaPago:todo?p.fecha:(b.fechaPago||null),pagosBanco:[...(b.pagosBanco||[]),{h:p.id,monto:x.v,fecha:p.fecha,src:p.src||'t'}]}; });
   pagos=pagos.map(x=>x.id===id?{id,e:'a',k:x.k,src:x.src}:x);
-  registrarActividad('Pago del banco aprobado: '+r.partes.map(x=>'#'+x.f.num).join(', ')); save(); savePagos(); renderAll();
+  registrarActividad('Pago del banco aprobado: '+r.partes.map(x=>etq(x.f)).join(', ')); save(); savePagos(); renderAll();
 }
 function rechazarPago(id) {
-  const p=pagos.find(x=>x.id===id&&x.e==='p'); if(!p||!confirm('¿Rechazar este pago de '+fmt(p.monto)+' de '+p.quien+'?\nLas facturas no cambian y no se volverá a proponer.')) return;
+  const p=pagos.find(x=>x.id===id&&x.e==='p'); if(!p||!confirm('¿Rechazar este pago de '+fmt(p.monto)+' de '+p.quien+'?\nLas facturas y boletas no cambian y no se volverá a proponer.')) return;
   pagos=pagos.map(x=>x.id===id?{id,e:'r',k:x.k,src:x.src}:x); savePagos(); renderAll();
 }
 function deshacerPago(fid,h) {
-  const af=facturas.filter(f=>(f.pagosBanco||[]).some(b=>b.h===h));
-  if(!af.length||!confirm('¿Deshacer este pago?\n'+af.map(f=>'La factura #'+(f.num||'—')+' vuelve a quedar por pagar').join('\n')+'\nSi vuelves a subir la cartola, el pago se propondrá de nuevo.')) return;
-  facturas=facturas.map(f=>{ const b=(f.pagosBanco||[]).filter(x=>x.h===h); if(!b.length) return f;
-    const g={...f,pagado:Math.max(0,(f.pagado||0)-b.reduce((s,x)=>s+x.monto,0)),estado:'porpagar',fechaPago:null,pagosBanco:f.pagosBanco.filter(x=>x.h!==h)};
-    if(!g.pagosBanco.length) delete g.pagosBanco; return g; });
+  const af=documentos().filter(f=>(f.pagosBanco||[]).some(b=>b.h===h));
+  if(!af.length||!confirm('¿Deshacer este pago?\n'+af.map(f=>etq(f)+' vuelve a quedar por pagar').join('\n')+'\nSi vuelves a subir la cartola, el pago se propondrá de nuevo.')) return;
+  const quitar=estado=>f=>{ const b=(f.pagosBanco||[]).filter(x=>x.h===h); if(!b.length) return f;
+    const g={...f,pagado:Math.max(0,(f.pagado||0)-b.reduce((s,x)=>s+x.monto,0)),estado,fechaPago:null,pagosBanco:f.pagosBanco.filter(x=>x.h!==h)};
+    if(!g.pagosBanco.length) delete g.pagosBanco; return g; };
+  facturas=facturas.map(quitar('porpagar')); boletas=boletas.map(quitar('porcobrar'));
   pagos=pagos.filter(x=>x.id!==h); registrarActividad('Pago del banco deshecho'); save(); savePagos(); renderAll();
 }
 // Al devolver a mano una factura a "por pagar", sus pagos del banco quedan libres para proponerse otra vez
-function liberarBanco(f){ const hs=(f.pagosBanco||[]).map(b=>b.h); if(!hs.length) return; const enOtra=h=>facturas.some(x=>x.id!==f.id&&(x.pagosBanco||[]).some(b=>b.h===h)); pagos=pagos.filter(p=>!(hs.includes(p.id)&&!enOtra(p.id))); savePagos(); }
+function liberarBanco(f){ const hs=(f.pagosBanco||[]).map(b=>b.h); if(!hs.length) return; const enOtra=h=>documentos().some(x=>x.id!==f.id&&(x.pagosBanco||[]).some(b=>b.h===h)); pagos=pagos.filter(p=>!(hs.includes(p.id)&&!enOtra(p.id))); savePagos(); }
 // Quita de la pantalla los movimientos leídos. Lo aprobado y lo que está por aprobar no se toca.
 function eliminarCartola() { concSesion=null; document.getElementById('conc-msg').innerHTML='<div class="alert alert-info">Cartola eliminada. Los pagos aprobados, por aprobar y sin factura asignada se mantienen.</div>'; renderConciliar(); }
 function cambiarFacs(id,fid,quitar){ if(!fid) return; pagos=pagos.map(p=>p.id===id?{...p,facs:quitar?p.facs.filter(x=>x!==fid):[...new Set([...(p.facs||[]),fid])]}:p); savePagos(); renderAll(); }
@@ -1144,7 +1160,7 @@ function traerRechazado(i) {
 }
 function asignarSin(h,fid) {
   const m=sinFac.find(x=>x.h===h); if(!m||!fid) return;
-  pagos=pagos.filter(p=>p.id!==h); pagos.push(nuevoPago(m,{tipo:'revisar',motivo:'Factura elegida por ti',facs:[fid]},'c'+Date.now(),new Date().toISOString()));
+  pagos=pagos.filter(p=>p.id!==h); pagos.push(nuevoPago(m,{tipo:'revisar',motivo:'Elegida por ti',facs:[fid]},'c'+Date.now(),new Date().toISOString()));
   sinFac=sinFac.filter(x=>x.h!==h); saveSin(); savePagos(); renderAll();
 }
 // Al eliminarlo queda solo el código interno, para que no vuelva a aparecer si se sube la misma cartola
@@ -1152,9 +1168,10 @@ function eliminarSin(h) { const m=sinFac.find(x=>x.h===h)||{}; sinFac=sinFac.fil
 // Opciones de factura: primero las sugeridas y luego todas por N°, de la más nueva a la más antigua
 function opcionesFactura(lista, puntos, minimo) {
   const n=f=>parseInt(String(f.num||'').replace(/\D/g,''),10)||0, l=[...lista].sort((a,b)=>n(b)-n(a));
-  const op=f=>`<option value="${esc(f.id)}">#${esc(f.num||'—')} ${esc(nombreFactura(f))} — ${fmt(saldo(f))}</option>`;
-  const sug=l.filter(f=>puntos(f)>=minimo).sort((a,b)=>puntos(b)-puntos(a)||n(b)-n(a));
-  return (sug.length?`<optgroup label="★ Sugeridas">${sug.map(op).join('')}</optgroup>`:'')+`<optgroup label="${sug.length?'Otras':'Todas'}, por N° de factura">${l.filter(f=>!sug.includes(f)).map(op).join('')}</optgroup>`;
+  const op=f=>`<option value="${esc(f.id)}">${esc(etq(f))} ${esc(nombreFactura(f))} — ${fmt(saldo(f))}</option>`;
+  const sug=l.filter(f=>puntos(f)>=minimo).sort((a,b)=>puntos(b)-puntos(a)||n(b)-n(a)), resto=l.filter(f=>!sug.includes(f));
+  const g=(t,x)=>x.length?`<optgroup label="${t}">${x.map(op).join('')}</optgroup>`:'';
+  return g('★ Sugeridas',sug)+g('Facturas, por N°',resto.filter(f=>!f._bo))+g('Boletas, por N°',resto.filter(f=>f._bo));
 }
 function irConciliar(){ showView('conciliar',document.querySelector('.nav-item[data-label="Conciliar pagos"]')); }
 
@@ -1170,7 +1187,7 @@ function renderConciliar() {
   const pend=pagosPend().sort(masReciente);
   document.getElementById('conc-cargas').innerHTML=concSesion?`<div class="hist-row"><span>Cartola en pantalla · ${concSesion.movs} abonos</span><button class="btn btn-sm btn-danger" onclick="eliminarCartola()" title="Los pagos aprobados y por aprobar se mantienen">🗑 Eliminar cartola</button></div>`:'';
   const enUso=new Map(); pend.forEach(p=>(p.facs||[]).forEach(i=>enUso.set(i,p.id)));
-  const abiertas=facturas.filter(f=>esPorPagar(f)&&saldo(f)>0), libres=abiertas.filter(f=>!enUso.has(f.id));
+  const docs=documentos(), abiertas=docs.filter(f=>esPorPagar(f)&&saldo(f)>0), libres=abiertas.filter(f=>!enUso.has(f.id));
   el.innerHTML=pend.map(p=>{
     const r=repartir(p), q=normTxt(p.quien), cl=new Set(r.partes.map(x=>rutFactura(x.f)));
     const pts=f=>(saldo(f)===p.monto?4:0)+(cl.has(rutFactura(f))?2:0)+(normTxt(nombreFactura(f)+' '+(f.clienteNombre||'')).split(' ').some(w=>w.length>3&&q.includes(w))?1:0);
@@ -1179,28 +1196,28 @@ function renderConciliar() {
         <span class="badge ${p.tipo==='calza'?'badge-pagado':'badge-warn'}">${p.tipo==='calza'?'✓ Calza':'Por revisar'}</span></div>
       <div style="font-size:12px;color:var(--text2);margin-bottom:8px">${esc(p.motivo)}</div>
       ${p.aviso?`<div style="font-size:12px;color:var(--red);font-weight:600;margin-bottom:8px">⚠️ ${esc(p.aviso)}</div>`:''}
-      ${(p.facs||[]).map(id=>{ const x=r.partes.find(y=>y.f.id===id), f=facturas.find(y=>y.id===id); if(!f) return '';
-        return `<div class="hist-row" style="gap:10px"><span><strong>#${esc(f.num||'—')}</strong> ${esc(nombreFactura(f))} <span style="color:var(--text3)">· emitida ${fmtD(f.fecha)} · debe ${fmt(saldo(f))}</span></span>
-          <span style="white-space:nowrap;font-weight:600;color:${x&&!x.queda?'var(--green)':'var(--amber)'}">${x?(x.queda?'Queda debiendo '+fmt(x.queda):'Queda pagada'):'—'} <button class="btn btn-sm btn-icon" title="Quitar esta factura" onclick="cambiarFacs('${p.id}','${esc(id)}',true)">✕</button></span></div>`; }).join('')}
+      ${(p.facs||[]).map(id=>{ const x=r.partes.find(y=>y.f.id===id), f=docs.find(y=>y.id===id); if(!f) return '';
+        return `<div class="hist-row" style="gap:10px"><span><strong>${esc(etq(f))}</strong> ${esc(nombreFactura(f))} <span style="color:var(--text3)">· emitida ${fmtD(f.fecha)} · debe ${fmt(saldo(f))}</span></span>
+          <span style="white-space:nowrap;font-weight:600;color:${x&&!x.queda?'var(--green)':'var(--amber)'}">${x?(x.queda?'Queda debiendo '+fmt(x.queda):'Queda pagada'):'—'} <button class="btn btn-sm btn-icon" title="Quitar" onclick="cambiarFacs('${p.id}','${esc(id)}',true)">✕</button></span></div>`; }).join('')}
       ${r.partes.length&&r.resta?`<div style="font-size:12px;color:var(--red);font-weight:600;margin-top:6px">Sobran ${fmt(r.resta)} respecto de lo que deben esas facturas</div>`:''}
       ${r.problemas.length?`<div style="font-size:12px;color:var(--amber);font-weight:600;margin-top:6px">${r.problemas.map(esc).join('<br>')}</div>`:''}
       <div class="f-actions">
         <button class="btn btn-sm btn-primary" ${r.problemas.length?'disabled style="opacity:.45;cursor:not-allowed"':''} onclick="aprobarPago('${p.id}')">✓ Aprobar pago</button>
         <button class="btn btn-sm btn-danger" onclick="rechazarPago('${p.id}')">Rechazar</button>
-        <select class="btn btn-sm" style="max-width:320px" onchange="cambiarFacs('${p.id}',this.value)"><option value="">+ Agregar factura…</option>${opcionesFactura(libres,pts,1)}</select>
+        <select class="btn btn-sm" style="max-width:320px" onchange="cambiarFacs('${p.id}',this.value)"><option value="">+ Agregar factura o boleta…</option>${opcionesFactura(libres,pts,1)}</select>
       </div></div>`; }).join('') || '<div class="empty-state"><div class="empty-icon">🏦</div><p>No hay pagos por aprobar.</p></div>';
   const s=concSesion, fila=(m,extra)=>`<div class="hist-row" style="gap:10px"><span>${fmtD(m.fecha)} · ${esc(m.quien)}${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><span style="white-space:nowrap"><strong>${fmt(m.monto)}</strong> ${extra||''}</span></div>`;
   const bloque=(t,l)=>l.length?`<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">${t} (${l.length})</summary><div style="margin-top:8px">${l.join('')}</div></details>`:'';
-  document.getElementById('conc-sin').innerHTML=!sinFac.length?'':`<div class="card" style="margin-top:16px"><div class="card-title">Pagos sin factura asignada (${sinFac.length})</div>
-    <div style="font-size:12px;color:var(--text2);margin:4px 0 8px">No se pudieron reconocer. Asígnales una factura o elimínalos. Se mantienen aquí, solo en este computador, hasta que lo decidas.</div>
+  document.getElementById('conc-sin').innerHTML=!sinFac.length?'':`<div class="card" style="margin-top:16px"><div class="card-title">Pagos sin factura ni boleta (${sinFac.length})</div>
+    <div style="font-size:12px;color:var(--text2);margin:4px 0 8px">No se pudieron reconocer. Asígnales una factura o boleta, o elimínalos. Se mantienen aquí, solo en este computador, hasta que lo decidas.</div>
     ${sinFac.map(m=>{ const w=normTxt(m.quien).split(' ').filter(x=>x.length>3), pt=f=>(saldo(f)===m.monto?2:0)+(normTxt(nombreFactura(f)).split(' ').some(x=>w.includes(x))?1:0);
-      const pg=facturas.find(f=>f.estado==='pagado'&&f.total===m.monto&&!(f.pagosBanco||[]).length&&cercaPago(f,m));
-      return `<div class="hist-row" style="gap:10px;flex-wrap:wrap"><span style="flex:1;min-width:220px">${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · <strong>${esc(m.quien)}</strong>${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}${pg?`<br><span style="font-size:12px;color:var(--amber)">Mismo monto que la #${esc(pg.num||'—')} de ${esc(nombreFactura(pg))}, ya pagada el ${fmtD(pg.fechaPago)}. Revisa si es ese pago o si te pagaron dos veces.</span>`:''}</span><strong style="white-space:nowrap">${fmt(m.monto)}</strong>
-        <select class="btn btn-sm" style="max-width:230px" onchange="asignarSin('${m.h}',this.value)"><option value="">Asignar a factura…</option>${opcionesFactura(libres,pt,1)}</select>
+      const pg=docs.find(f=>f.estado==='pagado'&&f.total===m.monto&&!(f.pagosBanco||[]).length&&cercaPago(f,m));
+      return `<div class="hist-row" style="gap:10px;flex-wrap:wrap"><span style="flex:1;min-width:220px">${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · <strong>${esc(m.quien)}</strong>${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}${pg?`<br><span style="font-size:12px;color:var(--amber)">Mismo monto que la ${esc(etq(pg))} de ${esc(nombreFactura(pg))}, ya pagada el ${fmtD(pg.fechaPago)}. Revisa si es ese pago o si te pagaron dos veces.</span>`:''}</span><strong style="white-space:nowrap">${fmt(m.monto)}</strong>
+        <select class="btn btn-sm" style="max-width:230px" onchange="asignarSin('${m.h}',this.value)"><option value="">Asignar a factura o boleta…</option>${opcionesFactura(libres,pt,1)}</select>
         <button class="btn btn-sm btn-danger" onclick="eliminarSin('${m.h}')">Eliminar</button></div>`; }).join('')}</div>`;
   document.getElementById('conc-sesion').innerHTML=!s||!(s.ya.length+s.rech.length)?'':'<div style="font-size:12px;color:var(--text3);margin-top:20px">Lo siguiente solo se ve ahora: no se guarda y desaparece al cerrar o recargar.</div>'
-    +bloque('Ya figuraban pagadas en Cobranza',s.ya.map(x=>fila(x.m,'→ #'+esc(x.num||'—'))))
-    +bloque('Rechazados o eliminados antes',s.rech.map((m,i)=>fila(m,`<button class="btn btn-sm" onclick="traerRechazado(${i})">Volver a revisar</button>`)));
+    +bloque('Ya figuraban pagadas en Cobranza',s.ya.map(x=>fila(x.m,'→ '+esc(x.num||'—'))))
+    +bloque('Rechazados o eliminados antes',s.rech.map((m,i)=>{ const q=libres.find(f=>saldo(f)===m.monto&&(rutFactura(f)===m.rut||normTxt(nombreFactura(f)).split(' ').some(x=>x.length>3&&normTxt(m.quien).split(' ').includes(x)))); return fila(m,`${q?`<span style="font-size:12px;color:var(--amber);font-weight:600">Coincide con ${esc(etq(q))}</span> `:''}<button class="btn btn-sm" onclick="traerRechazado(${i})">Volver a revisar</button>`); }));
 }
 
 // ── VIEWS ─────────────────────────────────────────────
@@ -1256,7 +1273,11 @@ function renderStats() {
   const porCobrar = facturas
     .filter(esPorPagar)
     .reduce((s,f)=> s + saldo(f), 0);
-  document.getElementById('s-monto').textContent = fmt(porCobrar);
+  const boAb = boletas.filter(b=>b.estado==='porcobrar'), porCobrarBo = boAb.reduce((s,b)=>s+saldo(b),0);
+  document.getElementById('s-monto').textContent = fmt(porCobrar+porCobrarBo);
+  document.getElementById('s-monto-fa').textContent = fmt(porCobrar);
+  document.getElementById('s-monto-bo').textContent = fmt(porCobrarBo);
+  document.getElementById('s-n-bo').textContent = boAb.length;
   const totalFacturado = facturas.reduce((s,f)=>s+f.total,0);
   if(document.getElementById('s-total-monto')) document.getElementById('s-total-monto').textContent = fmt(totalFacturado);
   const porPagar = facturas.filter(esPorPagar).length;
@@ -1339,12 +1360,20 @@ function limpiarFiltros() {
 }
 
 // ── DASHBOARD ─────────────────────────────────────────
+// Las cajas de "por cobrar" cambian la lista de abajo; sin elegir ninguna se ven las últimas facturas
+let dashVer = '';
+function verEnDash(que) {
+  dashVer = dashVer===que ? '' : que; renderDashboard();
+  document.getElementById('dash-titulo').scrollIntoView({behavior:'smooth',block:'center'});
+}
 function renderDashboard() {
+  document.querySelectorAll('.dash-caja').forEach(c=>c.classList.toggle('elegida', c.id==='caja-'+dashVer));
+  document.getElementById('dash-titulo').innerHTML = ({todo:'Facturas y boletas por cobrar',facturas:'Facturas por cobrar',boletas:'Boletas por cobrar'}[dashVer]||'Últimas facturas') + (dashVer?' <button class="btn btn-sm" style="margin-left:8px" onclick="verEnDash(\''+dashVer+'\')">✕ Volver a últimas facturas</button>':'');
   const desde = document.getElementById('dash-fecha-desde')?.value||'';
   const hasta = document.getElementById('dash-fecha-hasta')?.value||'';
   const respFiltro = document.getElementById('dash-responsable')?.value||'';
 
-  let lista = [...facturas].filter(f => {
+  let lista = (dashVer ? documentos().filter(f=>esPorPagar(f)&&(dashVer==='todo'||(dashVer==='boletas')===!!f._bo)) : [...facturas]).filter(f => {
     const iso = parseFecha(f.fecha);
     if (desde && iso && iso < desde) return false;
     if (hasta && iso && iso > hasta) return false;
@@ -1357,7 +1386,7 @@ function renderDashboard() {
 
   const el = document.getElementById('dash-recientes');
   if (!lista.length) {
-    el.innerHTML = '<div class="empty-state"><div class="empty-icon">📋</div><p>' + (desde||hasta ? 'Sin facturas en el período seleccionado.' : 'Sin facturas todavía. Importa desde BSALE o agrega manualmente desde Cobranza.') + '</p></div>';
+    el.innerHTML = '<div class="empty-state"><div class="empty-icon">📋</div><p>' + (dashVer ? 'Nada por cobrar aquí.' : desde||hasta ? 'Sin facturas en el período seleccionado.' : 'Sin facturas todavía. Importa desde BSALE o agrega manualmente desde Cobranza.') + '</p></div>';
     return;
   }
   el.innerHTML = lista.map(f => {
@@ -1368,8 +1397,8 @@ function renderDashboard() {
     return `<div class="f-card">
       <div class="f-card-header">
         <div>
-          <div class="f-card-title">${c?.nombre||f.clienteNombre||'Sin vincular'}${f.num?` <span style="font-weight:400;font-size:12px;color:var(--text3)">— #${f.num}</span>`:''}</div>
-          <div class="f-card-sub">Emisión: ${fmtD(f.fecha)} · Vence: ${fmtD(f.vence)}</div>
+          <div class="f-card-title">${c?.nombre||f.clienteNombre||'Sin vincular'}${f.num?` <span style="font-weight:400;font-size:12px;color:var(--text3)">— ${etq(f)}</span>`:''}</div>
+          <div class="f-card-sub">Emisión: ${fmtD(f.fecha)}${f._bo?(f.formaPago?' · '+esc(f.formaPago):''):' · Vence: '+fmtD(f.vence)}</div>
         </div>
         <span class="badge badge-${estadoClass(f.estado)}">${estadoLabel(f.estado)}</span>
       </div>
@@ -1377,7 +1406,7 @@ function renderDashboard() {
         <div class="f-amount-item"><div class="lbl">Total</div><div class="val">${fmt(f.total)}</div></div>
         ${f.estado!=='pagado'?`<div class="f-amount-item"><div class="lbl">Pendiente</div><div class="val red">${fmt(pend)}</div></div>`:''}
       </div>
-      ${!f.clienteId&&f.clienteRut?`<div class="unlink-warn">${svgIcon('warn')} RUT ${f.clienteRut} sin vincular — <button onclick="openModalCliente()" style="background:none;border:none;cursor:pointer;color:var(--amber);font-size:11px;text-decoration:underline;padding:0;font-family:inherit">Crear cliente</button></div>`:''}
+      ${!f._bo&&!f.clienteId&&f.clienteRut?`<div class="unlink-warn">${svgIcon('warn')} RUT ${f.clienteRut} sin vincular — <button onclick="openModalCliente()" style="background:none;border:none;cursor:pointer;color:var(--amber);font-size:11px;text-decoration:underline;padding:0;font-family:inherit">Crear cliente</button></div>`:''}
     </div>`;
   }).join('');
 }
@@ -1607,7 +1636,8 @@ function confirmarFechaPago() {
     if (f.id !== _pagoRapidoId) return f;
     return {...f, estado: 'pagado', pagado: f.total, fechaPago: fecha};
   });
-  registrarActividad('Factura #'+(facturas.find(f=>f.id===_pagoRapidoId)?.num||'') +' marcada como pagada'); save(); closeModal('modal-fecha-pago'); renderAll();
+  boletas = boletas.map(b => b.id===_pagoRapidoId ? {...b, estado:'cobrada', pagado:b.total, fechaPago:fecha} : b);
+  registrarActividad(boletas.some(b=>b.id===_pagoRapidoId) ? 'Boleta marcada como cobrada' : 'Factura #'+(facturas.find(f=>f.id===_pagoRapidoId)?.num||'') +' marcada como pagada'); save(); closeModal('modal-fecha-pago'); renderAll();
 }
 
 function openModalFactura(id) {
@@ -2164,26 +2194,30 @@ function renderBoletas() {
   let fl = boletas.filter(b =>
     (!q || (b.num||'').includes(q) || (b.cliente||'').toLowerCase().includes(q)) &&
     (!est || b.estado===est)
-  ).sort((a,b)=>new Date(b.creado)-new Date(a.creado));
+  ).sort((a,b)=>(parseFecha(b.fecha)||'').localeCompare(parseFecha(a.fecha)||'')||(+b.num||0)-(+a.num||0));
   if (!fl.length) { el.innerHTML=''; if(em) em.style.display=''; return; }
   if(em) em.style.display='none';
   el.innerHTML = fl.map(b => {
-    const pc = b.estado==='porcobrar';
-    return `<div class="f-card">
+    const pc = b.estado==='porcobrar', pa=pagoDeFactura(b.id);
+    return `<div class="f-card${pa?' pago-amarillo':''}">
       <div class="f-card-header">
         <div>
           <div class="f-card-title">${b.cliente||'Sin nombre'}${b.num?` <span style="font-weight:400;font-size:12px;color:var(--text3)">— Boleta #${b.num}</span>`:''}</div>
           <div class="f-card-sub">Fecha: ${fmtD(b.fecha)}${b.formaPago?' · '+b.formaPago:''}</div>
         </div>
-        <span class="badge ${pc?'badge-emitida':'badge-pagado'}">${pc?'Por cobrar':'Cobrada'}</span>
+        <span class="badge ${pc?'badge-emitida':'badge-pagado'}">${pc?'Por cobrar':b.estado==='anulada'?'Anulada':'Cobrada'}</span>
       </div>
       <div class="f-amounts">
         <div class="f-amount-item"><div class="lbl">Total</div><div class="val">${fmt(b.total)}</div></div>
-        ${pc?`<div class="f-amount-item"><div class="lbl">Pendiente</div><div class="val red">${fmt(b.total)}</div></div>`:''}
+        ${pc?`<div class="f-amount-item"><div class="lbl">Pendiente</div><div class="val red">${fmt(saldo(b))}</div></div>`:''}
       </div>
+      ${b.estado==='cobrada'&&b.fechaPago?`<div style="font-size:12px;color:var(--green);font-weight:600;margin-bottom:6px">✓ Cobrada el ${fmtD(b.fechaPago)}</div>`:''}
+      ${(b.ncs||[]).length?`<div style="font-size:12px;color:var(--text2);margin-bottom:8px">🧾 Ya descontada: ${ncTexto(b.ncs)}</div>`:''}
+      ${pa?`<div style="font-size:12px;color:#854d0e;font-weight:600;margin-bottom:8px">🏦 Pago de ${fmt(pa.monto)} del ${fmtD(pa.fecha)} por aprobar <button class="btn btn-sm" onclick="irConciliar()">Revisar</button></div>`:''}
+      ${(b.pagosBanco||[]).map(x=>`<div style="font-size:12px;color:var(--text2);margin-bottom:8px">🏦 ${fmt(x.monto)} por transferencia del ${fmtD(x.fecha)} <button onclick="deshacerPago('${b.id}','${x.h}')" style="background:none;border:none;cursor:pointer;color:var(--red);text-decoration:underline;font-size:12px;font-family:inherit">Deshacer</button></div>`).join('')}
       ${b.notas?`<div style="font-size:12px;color:var(--text2);font-style:italic;margin:8px 0;padding:8px 10px;background:var(--surface2);border-radius:8px">"${b.notas}"</div>`:''}
       <div class="f-actions">
-        ${pc?`<button class="btn btn-sm btn-primary" onclick="marcarBoletaCobrada('${b.id}')">✓ Marcar cobrada</button>`:''}
+        ${pc?`<button class="btn btn-sm btn-primary" onclick="marcarBoletaCobrada('${b.id}')">✓ Marcar cobrada</button>`:b.estado==='cobrada'?`<button class="btn btn-sm" onclick="boletaPorCobrar('${b.id}')">Volver a por cobrar</button>`:''}
         <button class="btn btn-sm" onclick="openModalBoleta('${b.id}')">✏️ Editar</button>
         <button class="btn btn-sm" style="color:var(--red);border-color:var(--red)" onclick="eliminarBoleta('${b.id}')">🗑 Eliminar</button>
       </div>
@@ -2191,9 +2225,11 @@ function renderBoletas() {
   }).join('');
 }
 
-function marcarBoletaCobrada(id) {
-  boletas = boletas.map(b => b.id===id ? {...b, estado:'cobrada'} : b);
-  registrarActividad('Boleta marcada como cobrada'); save(); renderAll();
+function marcarBoletaCobrada(id) { abrirModalFechaPago(id); }
+function boletaPorCobrar(id) {
+  const b=boletas.find(x=>x.id===id); if(!b) return; liberarBanco(b);
+  boletas=boletas.map(x=>{ if(x.id!==id) return x; const g={...x,estado:'porcobrar',pagado:0,fechaPago:null}; delete g.pagosBanco; return g; });
+  registrarActividad('Boleta vuelve a por cobrar'); save(); renderAll();
 }
 function eliminarBoleta(id) {
   if (!confirm('¿Eliminar esta boleta?')) return;
@@ -2219,6 +2255,7 @@ function guardarBoleta() {
   const total = parseFloat(document.getElementById('mb-total').value);
   if (!total) { alert('El total es obligatorio'); return; }
   const data = {
+    ...(editBoletaId?boletas.find(x=>x.id===editBoletaId):{}),   // conserva RUT y pagos
     id: editBoletaId||genId('bol'),
     num: document.getElementById('mb-num').value.trim(),
     cliente: document.getElementById('mb-cliente').value.trim(),
