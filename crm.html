@@ -986,7 +986,7 @@ async function subirCartola(file) {
     const usadas=new Set(pagosPend().flatMap(p=>p.facs||[]));
     cruzar.cerradas=new Set();
     const res={nuevos:0,ya:[],antes:0,rech:[],sin:[],movs:movs.length};
-    const nuevos=movs.filter(m=>{ const e=vistos.get(m.h); if(!e) return true; if(e==='r') res.rech.push(m); else res.antes++; return false; }).sort((a,b)=>a.fecha.localeCompare(b.fecha));
+    const nuevos=movs.filter(m=>{ const e=vistos.get(m.h); if(!e) return true; if(e==='r') res.rech.push(m); else { res.antes++; if(e==='p'){ const p=pagos.find(z=>z.id===m.h); if(!p.hora) p.hora=horaDe(m); } } return false; }).sort((a,b)=>a.fecha.localeCompare(b.fecha));
     const agregar=(m,x)=>{ (x.facs||[]).forEach(i=>usadas.add(i)); pagos.push(nuevoPago(m,x,carga,ahora)); res.nuevos++; };
     // primero los seguros, para que un cruce dudoso no les quite su factura
     const resto=[]; nuevos.forEach(m=>{ const antes=new Set(cruzar.cerradas), x=cruzar(m,usadas); if(x&&x.tipo==='calza') agregar(m,x); else { cruzar.cerradas=antes; resto.push(m); } });
@@ -994,12 +994,16 @@ async function subirCartola(file) {
     // dos transferencias iguales del mismo pagador en pocos días: avisar
     const lista=movs.filter(m=>!m.propio);
     lista.forEach(m=>{ const o=lista.find(q=>q!==m&&q.rut===m.rut&&q.monto===m.monto&&Math.abs(new Date(q.fecha)-new Date(m.fecha))<=5*864e5); const p=o&&pagos.find(z=>z.id===m.h&&z.e==='p'); if(p) { p.tipo='revisar'; p.aviso='Hay otra transferencia igual del mismo pagador el '+fmtD(o.fecha)+': confirma que no sea un pago repetido'; } });
+    res.sin.sort(masReciente); res.rech.sort(masReciente); res.ya.sort((a,b)=>masReciente(a.m,b.m));
     concSesion=res; savePagos(); renderAll();
     msg.innerHTML=`<div class="alert alert-success"><div>✅ ${res.movs} transferencias leídas: <strong>${res.nuevos} por aprobar</strong>, ${res.ya.length} ya figuraban pagadas, ${res.antes+res.rech.length} revisadas antes y ${res.sin.length} sin factura. El archivo no quedó guardado.</div></div>`;
   } catch(e) { msg.innerHTML='<div class="alert alert-danger">❌ '+esc(e.message)+'</div>'; }
   document.getElementById('conc-file').value='';
 }
-function nuevoPago(m,x,carga,ahora){ return {id:m.h,e:'p',carga,creado:ahora,fecha:m.fecha,monto:m.monto,quien:m.quien,tipo:x.tipo,motivo:x.motivo,facs:x.facs||[]}; }
+// Orden de llegada de las transferencias: la última primero
+const horaDe = m => (String(m.hora||'').match(/(\d{1,2}):(\d{2})/)||[]).slice(1).map(x=>x.padStart(2,'0')).join(':');
+const masReciente = (a,b) => (b.fecha+' '+horaDe(b)).localeCompare(a.fecha+' '+horaDe(a));
+function nuevoPago(m,x,carga,ahora){ return {id:m.h,e:'p',carga,creado:ahora,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,tipo:x.tipo,motivo:x.motivo,facs:x.facs||[]}; }
 function savePagos(){ crmStore.setItem('crm_pagos', JSON.stringify(pagos)); }
 
 // Reparte el monto en las facturas elegidas, de la más antigua a la más nueva
@@ -1060,7 +1064,7 @@ function renderPorAprobar() {
 function renderConciliar() {
   renderPorAprobar();
   const el=document.getElementById('conc-lista'); if(!el) return;
-  const pend=pagosPend().sort((a,b)=>(a.tipo==='calza'?0:1)-(b.tipo==='calza'?0:1)||String(b.fecha).localeCompare(a.fecha));
+  const pend=pagosPend().sort(masReciente);
   document.getElementById('conc-cargas').innerHTML=concSesion?`<div class="hist-row"><span>Cartola en pantalla · ${concSesion.movs} transferencias</span><button class="btn btn-sm btn-danger" onclick="eliminarCartola()" title="Los pagos aprobados y por aprobar se mantienen">🗑 Eliminar cartola</button></div>`:'';
   const enUso=new Map(); pend.forEach(p=>(p.facs||[]).forEach(i=>enUso.set(i,p.id)));
   const abiertas=facturas.filter(f=>esPorPagar(f)&&saldo(f)>0);
@@ -1069,7 +1073,7 @@ function renderConciliar() {
     const pts=f=>(saldo(f)===p.monto?4:0)+(cl.has(rutFactura(f))?2:0)+(normTxt(nombreFactura(f)+' '+(f.clienteNombre||'')).split(' ').some(w=>w.length>3&&q.includes(w))?1:0);
     const ops=abiertas.filter(f=>!enUso.has(f.id)).map(f=>[pts(f),f]).sort((a,b)=>b[0]-a[0]||nombreFactura(a[1]).localeCompare(nombreFactura(b[1])));
     return `<div class="f-card pago-amarillo">
-      <div class="f-card-header"><div><div class="f-card-title">${fmt(p.monto)} <span style="font-weight:400;font-size:13px;color:var(--text2)">· pagado el ${fmtD(p.fecha)}</span></div><div class="f-card-sub">${esc(p.quien)}</div></div>
+      <div class="f-card-header"><div><div class="f-card-title">${fmt(p.monto)} <span style="font-weight:400;font-size:13px;color:var(--text2)">· pagado el ${fmtD(p.fecha)}${p.hora?' a las '+esc(p.hora):''}</span></div><div class="f-card-sub">${esc(p.quien)}</div></div>
         <span class="badge ${p.tipo==='calza'?'badge-pagado':'badge-warn'}">${p.tipo==='calza'?'✓ Calza':'Por revisar'}</span></div>
       <div style="font-size:12px;color:var(--text2);margin-bottom:8px">${esc(p.motivo)}</div>
       ${p.aviso?`<div style="font-size:12px;color:var(--red);font-weight:600;margin-bottom:8px">⚠️ ${esc(p.aviso)}</div>`:''}
