@@ -951,6 +951,10 @@ function cruzar(m, usadas) {
   const citadas = nums.length ? abiertas.filter(f=>nums.includes(numDe(f))) : [];
   const citSuyas = citadas.filter(f=>suyasTodas.includes(f));
   if(citSuyas.length && citSuyas.every(previa) && citSuyas.reduce((s,f)=>s+saldo(f),0)===m.monto) return {tipo:'calza',motivo:'Mismo RUT, monto exacto y el comentario nombra la factura',facs:citSuyas.map(f=>f.id)};
+  // pagadas que todavía no tienen una transferencia asociada; el RUT puede ser otro (el dueño paga desde su cuenta personal)
+  const pagadas = facturas.filter(f=>f.estado==='pagado'&&f.total===m.monto&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id));
+  const nombrada = nums.length && !citadas.length && pagadas.find(f=>nums.includes(numDe(f)));
+  if(nombrada) { cruzar.cerradas.add(nombrada.id); return {ya:nombrada}; }
   const cerrada = m.rut && facturas.find(f=>f.estado==='pagado'&&rutFactura(f)===m.rut&&f.total===m.monto&&f.fechaPago&&Math.abs(new Date(parseFecha(f.fechaPago))-new Date(m.fecha))<=10*864e5&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id));
   const iguales = suyas.filter(f=>saldo(f)===m.monto);
   if(cerrada && !citSuyas.length) {
@@ -974,9 +978,12 @@ function cruzar(m, usadas) {
   const parecido=f=>normTxt(nombreFactura(f)+' '+(f.clienteNombre||'')).split(' ').some(w=>pal.has(w));
   const pn=porMonto.filter(parecido);
   if(pn.length===1) return rev('Monto exacto y nombre parecido, pero con otro RUT',[pn[0].id]);
+  const pagNom = pagadas.find(f=>cercaPago(f,m)&&parecido(f));
+  if(pagNom) { cruzar.cerradas.add(pagNom.id); return {ya:pagNom}; }
   return null;
 }
 cruzar.cerradas = new Set();
+const cercaPago = (f,m) => !!f.fechaPago && Math.abs(new Date(parseFecha(f.fechaPago))-new Date(m.fecha))<=10*864e5;
 
 async function subirCartola(file) {
   const msg=document.getElementById('conc-msg');
@@ -1117,7 +1124,8 @@ function renderConciliar() {
   document.getElementById('conc-sin').innerHTML=!sinFac.length?'':`<div class="card" style="margin-top:16px"><div class="card-title">Pagos sin factura asignada (${sinFac.length})</div>
     <div style="font-size:12px;color:var(--text2);margin:4px 0 8px">No se pudieron reconocer. Asígnales una factura o elimínalos. Se mantienen aquí, solo en este computador, hasta que lo decidas.</div>
     ${sinFac.map(m=>{ const w=normTxt(m.quien).split(' ').filter(x=>x.length>3), pt=f=>(saldo(f)===m.monto?2:0)+(normTxt(nombreFactura(f)).split(' ').some(x=>w.includes(x))?1:0);
-      return `<div class="hist-row" style="gap:10px;flex-wrap:wrap"><span style="flex:1;min-width:220px">${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · <strong>${esc(m.quien)}</strong>${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><strong style="white-space:nowrap">${fmt(m.monto)}</strong>
+      const pg=facturas.find(f=>f.estado==='pagado'&&f.total===m.monto&&!(f.pagosBanco||[]).length&&cercaPago(f,m));
+      return `<div class="hist-row" style="gap:10px;flex-wrap:wrap"><span style="flex:1;min-width:220px">${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · <strong>${esc(m.quien)}</strong>${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}${pg?`<br><span style="font-size:12px;color:var(--amber)">Mismo monto que la #${esc(pg.num||'—')} de ${esc(nombreFactura(pg))}, ya pagada el ${fmtD(pg.fechaPago)}. Revisa si es ese pago o si te pagaron dos veces.</span>`:''}</span><strong style="white-space:nowrap">${fmt(m.monto)}</strong>
         <select class="btn btn-sm" style="max-width:230px" onchange="asignarSin('${m.h}',this.value)"><option value="">Asignar a factura…</option>${opcionesFactura(libres,pt,1)}</select>
         <button class="btn btn-sm btn-danger" onclick="eliminarSin('${m.h}')">Eliminar</button></div>`; }).join('')}</div>`;
   document.getElementById('conc-sesion').innerHTML=!s||!(s.ya.length+s.rech.length)?'':'<div style="font-size:12px;color:var(--text3);margin-top:20px">Lo siguiente solo se ve ahora: no se guarda y desaparece al cerrar o recargar.</div>'
