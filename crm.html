@@ -273,6 +273,8 @@ tbody tr:hover td { background: #fafaf8; }
 .f-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 
 .stat-card.elegida { border-color: var(--green) !important; box-shadow: 0 0 0 2px var(--green-light); }
+.f-card.es-boleta, .stat-card.es-boleta { background: #eff8ff; border-color: #bae0fd; }
+.tag-boleta { background: #dbeefe; color: #075985; border-radius: 6px; padding: 1px 7px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .f-card.pago-amarillo { background: #fefce8; border-color: #facc15; }
 @media (max-width: 1000px) { .stats-grid { grid-template-columns: repeat(2,1fr) !important; } }
 
@@ -401,7 +403,7 @@ tbody tr:hover td { background: #fafaf8; }
             <div class="stat-val amber" id="s-monto-fa" style="font-size:20px;margin-top:4px">$0</div>
             <div class="stat-change">↓ <span id="s-emitidas">0</span> por cobrar</div>
           </div>
-          <div class="stat-card dash-caja" id="caja-boletas" onclick="verEnDash('boletas')" style="cursor:pointer">
+          <div class="stat-card dash-caja es-boleta" id="caja-boletas" onclick="verEnDash('boletas')" style="cursor:pointer">
             <div class="stat-label">Total boletas</div>
             <div class="stat-val amber" id="s-monto-bo" style="font-size:20px;margin-top:4px">$0</div>
             <div class="stat-change">↓ <span id="s-n-bo">0</span> por cobrar</div>
@@ -903,6 +905,7 @@ const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'
 // Las boletas se ven como un documento más para cruzar pagos (d._bo = es boleta)
 const verBoleta = b => ({...b,_bo:true,clienteId:'',clienteRut:b.rut||'',clienteNombre:b.cliente||'Sin nombre',total:+b.total||0,estado:b.estado==='porcobrar'?'porpagar':b.estado==='cobrada'?'pagado':'incobrable'});
 const documentos = () => [...facturas,...boletas.map(verBoleta)];
+const etqH = d => d._bo ? `<span class="tag-boleta">${esc(etq(d))}</span>` : esc(etq(d));
 const etq = d => (d._bo?'Boleta ':'#')+(d.num||'—');
 const pagosPend = () => pagos.filter(p=>p.e==='p');
 const pagoDeFactura = fid => pagosPend().find(p=>(p.facs||[]).includes(fid));
@@ -1197,7 +1200,7 @@ function renderConciliar() {
       <div style="font-size:12px;color:var(--text2);margin-bottom:8px">${esc(p.motivo)}</div>
       ${p.aviso?`<div style="font-size:12px;color:var(--red);font-weight:600;margin-bottom:8px">⚠️ ${esc(p.aviso)}</div>`:''}
       ${(p.facs||[]).map(id=>{ const x=r.partes.find(y=>y.f.id===id), f=docs.find(y=>y.id===id); if(!f) return '';
-        return `<div class="hist-row" style="gap:10px"><span><strong>${esc(etq(f))}</strong> ${esc(nombreFactura(f))} <span style="color:var(--text3)">· emitida ${fmtD(f.fecha)} · debe ${fmt(saldo(f))}</span></span>
+        return `<div class="hist-row" style="gap:10px"><span><strong>${etqH(f)}</strong> ${esc(nombreFactura(f))} <span style="color:var(--text3)">· emitida ${fmtD(f.fecha)} · debe ${fmt(saldo(f))}</span></span>
           <span style="white-space:nowrap;font-weight:600;color:${x&&!x.queda?'var(--green)':'var(--amber)'}">${x?(x.queda?'Queda debiendo '+fmt(x.queda):'Queda pagada'):'—'} <button class="btn btn-sm btn-icon" title="Quitar" onclick="cambiarFacs('${p.id}','${esc(id)}',true)">✕</button></span></div>`; }).join('')}
       ${r.partes.length&&r.resta?`<div style="font-size:12px;color:var(--red);font-weight:600;margin-top:6px">Sobran ${fmt(r.resta)} respecto de lo que deben esas facturas</div>`:''}
       ${r.problemas.length?`<div style="font-size:12px;color:var(--amber);font-weight:600;margin-top:6px">${r.problemas.map(esc).join('<br>')}</div>`:''}
@@ -1394,10 +1397,10 @@ function renderDashboard() {
     // Misma lógica que Cobranza: pagado solo cuenta si estado es pagado o monto
     const pagadoEfectivo = (f.estado==='pagado') ? f.total : (f.pagado||0);
     const pend = f.total - pagadoEfectivo;
-    return `<div class="f-card">
+    return `<div class="f-card${f._bo?' es-boleta':''}">
       <div class="f-card-header">
         <div>
-          <div class="f-card-title">${c?.nombre||f.clienteNombre||'Sin vincular'}${f.num?` <span style="font-weight:400;font-size:12px;color:var(--text3)">— ${etq(f)}</span>`:''}</div>
+          <div class="f-card-title">${c?.nombre||f.clienteNombre||'Sin vincular'}${f.num?` <span style="font-weight:400;font-size:12px;color:var(--text3)">— ${etqH(f)}</span>`:''}</div>
           <div class="f-card-sub">Emisión: ${fmtD(f.fecha)}${f._bo?(f.formaPago?' · '+esc(f.formaPago):''):' · Vence: '+fmtD(f.vence)}</div>
         </div>
         <span class="badge badge-${estadoClass(f.estado)}">${estadoLabel(f.estado)}</span>
@@ -2199,10 +2202,10 @@ function renderBoletas() {
   if(em) em.style.display='none';
   el.innerHTML = fl.map(b => {
     const pc = b.estado==='porcobrar', pa=pagoDeFactura(b.id);
-    return `<div class="f-card${pa?' pago-amarillo':''}">
+    return `<div class="f-card es-boleta${pa?' pago-amarillo':''}">
       <div class="f-card-header">
         <div>
-          <div class="f-card-title">${b.cliente||'Sin nombre'}${b.num?` <span style="font-weight:400;font-size:12px;color:var(--text3)">— Boleta #${b.num}</span>`:''}</div>
+          <div class="f-card-title">${b.cliente||'Sin nombre'}${b.num?` <span style="font-weight:400;font-size:12px;color:var(--text3)">— <span class="tag-boleta">Boleta ${b.num}</span></span>`:''}</div>
           <div class="f-card-sub">Fecha: ${fmtD(b.fecha)}${b.formaPago?' · '+b.formaPago:''}</div>
         </div>
         <span class="badge ${pc?'badge-emitida':'badge-pagado'}">${pc?'Por cobrar':b.estado==='anulada'?'Anulada':'Cobrada'}</span>
