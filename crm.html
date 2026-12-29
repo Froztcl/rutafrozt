@@ -933,12 +933,14 @@ function cruzar(m, usadas) {
   const abiertas = facturas.filter(f=>esPorPagar(f)&&saldo(f)>0&&!usadas.has(f.id)).sort((a,b)=>(parseFecha(a.fecha)||'').localeCompare(parseFecha(b.fecha)||''));
   const nums = (m.com.match(/\d{3,6}/g)||[]).map(x=>x.replace(/^0+/,''));
   const numDe = f => String(f.num||'').replace(/\D/g,'').replace(/^0+/,'');
-  const suyas = m.rut ? abiertas.filter(f=>rutFactura(f)===m.rut) : [];
+  // un pago no se propone para facturas emitidas después de él (salvo que el comentario la nombre)
+  const previa = f => (parseFecha(f.fecha)||'')<=m.fecha;
+  const suyasTodas = m.rut ? abiertas.filter(f=>rutFactura(f)===m.rut) : [], suyas = suyasTodas.filter(previa);
   const rev = (motivo,facs)=>({tipo:'revisar',motivo,facs});
   if(m.propio) return null;
   const citadas = nums.length ? abiertas.filter(f=>nums.includes(numDe(f))) : [];
-  const citSuyas = citadas.filter(f=>suyas.includes(f));
-  if(citSuyas.length && citSuyas.reduce((s,f)=>s+saldo(f),0)===m.monto) return {tipo:'calza',motivo:'Mismo RUT, monto exacto y el comentario nombra la factura',facs:citSuyas.map(f=>f.id)};
+  const citSuyas = citadas.filter(f=>suyasTodas.includes(f));
+  if(citSuyas.length && citSuyas.every(previa) && citSuyas.reduce((s,f)=>s+saldo(f),0)===m.monto) return {tipo:'calza',motivo:'Mismo RUT, monto exacto y el comentario nombra la factura',facs:citSuyas.map(f=>f.id)};
   const cerrada = m.rut && facturas.find(f=>f.estado==='pagado'&&rutFactura(f)===m.rut&&f.total===m.monto&&f.fechaPago&&Math.abs(new Date(parseFecha(f.fechaPago))-new Date(m.fecha))<=10*864e5&&!(f.pagosBanco||[]).length&&!cruzar.cerradas.has(f.id));
   const iguales = suyas.filter(f=>saldo(f)===m.monto);
   if(cerrada && !citSuyas.length) {
@@ -946,8 +948,7 @@ function cruzar(m, usadas) {
     return rev('Hay una factura por pagar de ese monto, pero la #'+(cerrada.num||'—')+' por lo mismo ya figura pagada en esos días: revisa cuál es',[iguales[0].id]);
   }
   if(iguales.length===1) {
-    const posterior=(parseFecha(iguales[0].fecha)||'')>m.fecha;
-    return posterior ? rev('Mismo RUT y monto, pero la factura es posterior al pago',[iguales[0].id]) : {tipo:'calza',motivo:'Mismo RUT y monto exacto',facs:[iguales[0].id]};
+    return {tipo:'calza',motivo:'Mismo RUT y monto exacto',facs:[iguales[0].id]};
   }
   if(iguales.length>1) return rev('El cliente tiene '+iguales.length+' facturas por ese mismo monto: propongo la más antigua',[iguales[0].id]);
   if(suyas.length) {
@@ -956,8 +957,9 @@ function cruzar(m, usadas) {
     if(s.length>1) return rev('El monto puede ser la suma de distintas facturas del cliente: elige cuáles',[]);
     return rev('Mismo RUT, pero el monto no coincide con sus facturas',citSuyas.map(f=>f.id));
   }
+  if(citSuyas.length) return rev('El comentario nombra la factura, pero es posterior al pago',citSuyas.map(f=>f.id));
   if(citadas.length) return rev('El comentario nombra la factura, pero el RUT que paga es otro',citadas.map(f=>f.id));
-  const porMonto=abiertas.filter(f=>saldo(f)===m.monto);
+  const porMonto=abiertas.filter(f=>saldo(f)===m.monto&&previa(f));
   const pal=new Set(normTxt(m.quien).split(' ').filter(w=>w.length>3&&!/^(sociedad|comercial|inversiones|limitada|servicios|alimentos|restaurante|gastronomicas?|gastronomia|distribuidora)$/.test(w)));
   const parecido=f=>normTxt(nombreFactura(f)+' '+(f.clienteNombre||'')).split(' ').some(w=>pal.has(w));
   const pn=porMonto.filter(parecido);
