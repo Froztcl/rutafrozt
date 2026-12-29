@@ -419,7 +419,7 @@ tbody tr:hover td { background: #fafaf8; }
             <div class="stat-change">↗ Ver incobrables</div>
           </div>
         </div>
-        <div class="section-title" style="margin-bottom:10px">Responsables — Facturas por cobrar</div>
+        <div class="section-title" style="margin-bottom:10px">Responsables — Por cobrar</div>
         <div id="responsables-cards" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px"></div>
         <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
           <span id="dash-titulo">Últimas facturas</span>
@@ -469,10 +469,15 @@ tbody tr:hover td { background: #fafaf8; }
       <!-- COBRANZA -->
       <div class="view" id="view-cobranza">
         <div class="toolbar">
-          <input type="text" id="search-num" placeholder="🔍 N° factura..." oninput="renderCobranza()" style="min-width:120px;flex:0.6">
+          <input type="text" id="search-num" placeholder="🔍 N° factura o boleta..." oninput="renderCobranza()" style="min-width:120px;flex:0.6">
           <input type="text" id="search-cliente" placeholder="🔍 Nombre cliente..." oninput="renderCobranza()" style="min-width:160px;flex:1">
           <input type="number" id="search-monto-min" placeholder="Monto mín $" oninput="renderCobranza()" style="min-width:110px;flex:0.5">
           <input type="number" id="search-monto-max" placeholder="Monto máx $" oninput="renderCobranza()" style="min-width:110px;flex:0.5">
+          <select id="filter-tipodoc" onchange="renderCobranza()">
+            <option value="">Facturas y boletas</option>
+            <option value="fa">Solo facturas</option>
+            <option value="bo">Solo boletas</option>
+          </select>
           <select id="filter-estado" onchange="renderCobranza()">
             <option value="">Todos los estados</option>
             <option value="porpagar">Por pagar (todas)</option>
@@ -507,7 +512,7 @@ tbody tr:hover td { background: #fafaf8; }
         <div id="lista-facturas"></div>
         <div id="empty-f" class="empty-state" style="display:none">
           <div class="empty-icon">📄</div>
-          <p>Sin facturas. Importa desde BSALE o agrega manualmente.</p>
+          <p>No hay facturas ni boletas con esos filtros.</p>
         </div>
       </div>
 
@@ -764,7 +769,7 @@ let editCId = null, editFId = null, pagoFId = null, pendingImport = [];
 const VIEWS = {
   dashboard: { title: 'Dashboard', sub: 'Resumen general' },
   clientes:  { title: 'Clientes HORECA', sub: 'Gestión de clientes con factura' },
-  cobranza:  { title: 'Cobranza', sub: 'Seguimiento de facturas y pagos' },
+  cobranza:  { title: 'Cobranza', sub: 'Seguimiento de facturas, boletas y pagos' },
   conciliar: { title: 'Conciliar pagos', sub: 'Cruza las transferencias del banco con las facturas por pagar' },
   boletas:   { title: 'Boletas por cobrar', sub: 'Gestión de boletas pendientes de cobro' },
   resumen:          { title: 'Resumen por cliente', sub: 'Montos totales, por pagar y pagados por cliente' },
@@ -855,7 +860,7 @@ const esPorPagar = f => f.estado!=='pagado' && f.estado!=='incobrable';
 const saldo = f => Math.max(0, (+f.total||0) - (+f.pagado||0));
 const hoyISO = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
 const SIN_RESP = '__sin__';
-const matchResp = (f, resp) => { if(!resp) return true; const c=clientes.find(x=>x.id===f.clienteId); const r=c?.responsable||''; return resp===SIN_RESP ? !r : r===resp; };
+const matchResp = (f, resp) => { if(!resp) return true; const c=clientes.find(x=>x.id===f.clienteId); const r=c?.responsable||(f._bo&&RESP_VEND[f.vend])||''; return resp===SIN_RESP ? !r : r===resp; };
 
 // Notas de crédito que llegan solas desde Bsale: f.ncs = ya consideradas; f.ncRevisar = falta que Mario decida
 const ncTexto = l => l.map(n=>'NC #'+n.num+' '+(n.abono?'(anotada como abono) ':'')+'−'+fmt(n.monto)+' ('+fmtD(n.fecha)+')').join(' · ');
@@ -903,8 +908,15 @@ function saveSin(){ try{ localStorage.setItem(SIN_KEY, JSON.stringify(sinFac)); 
 let concSesion = null;   // lo leído del último archivo; se pierde al cerrar la página
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Las boletas se ven como un documento más para cruzar pagos (d._bo = es boleta)
-const verBoleta = b => ({...b,_bo:true,clienteId:'',clienteRut:b.rut||'',clienteNombre:b.cliente||'Sin nombre',total:+b.total||0,estado:b.estado==='porcobrar'?'porpagar':b.estado==='cobrada'?'pagado':'incobrable'});
-const documentos = () => [...facturas,...boletas.map(verBoleta)];
+// Cliente de una boleta: por RUT o por nombre idéntico. Responsable: el del cliente; si no está en Cobranza, el vendedor de la boleta en Bsale
+const RESP_VEND = {jp:'JPGV',mgv:'MGV',mgl:'MGL'};
+const clienteBoleta = b => clientes.find(c=>b.rut&&cleanRut(c.rut)===cleanRut(b.rut)) || clientes.find(c=>b.cliente&&normTxt(c.nombre)===normTxt(b.cliente));
+const verBoleta = b => ({...b,_bo:true,clienteId:clienteBoleta(b)?.id||'',clienteRut:b.rut||'',clienteNombre:b.cliente||'Sin nombre',total:+b.total||0,estado:b.estado==='porcobrar'?'porpagar':b.estado==='cobrada'?'pagado':'incobrable'});
+let _docs = null;
+function documentos() {
+  if(!_docs||_docs.f!==facturas||_docs.b!==boletas||_docs.c!==clientes||_docs.n!==facturas.length+'|'+clientes.length) _docs={f:facturas,b:boletas,c:clientes,n:facturas.length+'|'+clientes.length,l:[...facturas,...boletas.map(verBoleta)]};
+  return _docs.l;
+}
 const etqH = d => d._bo ? `<span class="tag-boleta">${esc(etq(d))}</span>` : esc(etq(d));
 const etq = d => (d._bo?'Boleta ':'#')+(d.num||'—');
 const pagosPend = () => pagos.filter(p=>p.e==='p');
@@ -1295,16 +1307,16 @@ function renderStats() {
     if (!responsables.length) {
       respCards.innerHTML = '<div style="font-size:13px;color:var(--text3)">Sin responsables asignados aún.</div>';
     } else {
-      const haySin = facturas.some(f=>esPorPagar(f)&&matchResp(f,SIN_RESP));
+      const abiertos = documentos().filter(esPorPagar), haySin = abiertos.some(f=>matchResp(f,SIN_RESP));
       respCards.innerHTML = [...responsables, ...(haySin?[SIN_RESP]:[])].map(resp => {
-        const fResp = facturas.filter(f=>esPorPagar(f)&&matchResp(f,resp));
+        const fResp = abiertos.filter(f=>matchResp(f,resp)), nBo = fResp.filter(f=>f._bo).length;
         const monto = fResp.reduce((s,f)=>s+saldo(f),0);
-        const count = fResp.length;
-        const pct = porCobrar>0 ? Math.round(monto/porCobrar*100) : 0;
+        const count = fResp.length-nBo;
+        const tot = porCobrar+porCobrarBo, pct = tot>0 ? Math.round(monto/tot*100) : 0;
         return '<div class="stat-card" onclick="filtrarPorResponsable(\''+resp+'\')" style="cursor:pointer;flex:1;min-width:160px">'
           +'<div class="stat-label">'+(resp===SIN_RESP?'Sin responsable':resp)+'</div>'
           +'<div class="stat-val amber" style="font-size:20px;margin-top:2px">'+fmt(monto)+'</div>'
-          +'<div class="stat-change">'+count+' facturas · '+pct+'% del total</div>'
+          +'<div class="stat-change">'+count+(count===1?' factura':' facturas')+(nBo?' + '+nBo+(nBo===1?' boleta':' boletas'):'')+' · '+pct+'% del total</div>'
           +'</div>';
       }).join('');
     }
@@ -1325,11 +1337,12 @@ function irCobranzaFiltro(tipo) {
   document.getElementById('view-cobranza').classList.add('active');
   document.querySelectorAll('.nav-item')[2].classList.add('active');
   document.getElementById('topbar-title').textContent = 'Cobranza';
-  document.getElementById('topbar-sub').textContent = 'Seguimiento de facturas y pagos';
+  document.getElementById('topbar-sub').textContent = 'Seguimiento de facturas, boletas y pagos';
   const fe = document.getElementById('filter-estado');
   const fc = document.getElementById('filter-cli');
   if(fe) fe.value = (tipo==='todos'||tipo==='sinvincular') ? '' : tipo;
   if(fc) fc.value = '';
+  document.getElementById('filter-tipodoc').value = tipo==='todos' ? 'fa' : '';
   window._filtroSinVincular = (tipo==='sinvincular');
   renderCobranza();
 }
@@ -1355,6 +1368,7 @@ function limpiarFiltros() {
   const sc=document.getElementById('search-cliente');
   const smn=document.getElementById('search-monto-min');
   const smx=document.getElementById('search-monto-max');
+  document.getElementById('filter-tipodoc').value='';
   if(fe) fe.value=''; if(fr) fr.value=''; if(fc) fc.value=''; if(fo) fo.value='fecha_desc';
   if(fd) fd.value=''; if(fh) fh.value=''; if(sn) sn.value='';
   if(sc) sc.value=''; if(smn) smn.value=''; if(smx) smx.value='';
@@ -1380,10 +1394,7 @@ function renderDashboard() {
     const iso = parseFecha(f.fecha);
     if (desde && iso && iso < desde) return false;
     if (hasta && iso && iso > hasta) return false;
-    if (respFiltro) {
-      const c2 = clientes.find(x=>x.id===f.clienteId);
-      if ((c2?.responsable||'') !== respFiltro) return false;
-    }
+    if (!matchResp(f, respFiltro)) return false;
     return true;
   }).sort((a,b) => (parseFecha(b.fecha)||'').localeCompare(parseFecha(a.fecha)||''));
 
@@ -1518,7 +1529,9 @@ function renderCobranza() {
   const sinVincular = window._filtroSinVincular||false;
   window._filtroSinVincular = false;
 
-  let filtered = facturas.filter(f => {
+  const tipoDoc = document.getElementById('filter-tipodoc')?.value||'';
+  let filtered = documentos().filter(f => {
+    if (f._bo ? (tipoDoc==='fa'||sinVincular||estado==='incobrable') : tipoDoc==='bo') return false;
     if (sinVincular) return !f.clienteId && f.clienteRut;
     if (searchNum && !(f.num||'').toLowerCase().includes(searchNum)) return false;
     if (searchCliente) {
@@ -1559,6 +1572,7 @@ function renderCobranza() {
   if (!filtered.length) { el.innerHTML=''; empty.style.display=''; return; }
   empty.style.display='none';
   el.innerHTML = filtered.map(f => {
+    if (f._bo) return tarjetaBoleta(boletas.find(x=>x.id===f.id));
     const c = clientes.find(x=>x.id===f.clienteId);
     // pagado efectivo: solo cuenta si estado es pagado o monto
     const pagadoEfectivo = (f.estado==='pagado') ? f.total : (f.pagado||0);
@@ -2188,25 +2202,14 @@ function mergeClientesBase() {
 // ── BOLETAS ───────────────────────────────────────────
 let editBoletaId = null;
 
-function renderBoletas() {
-  const q = (document.getElementById('search-boleta')?.value||'').toLowerCase();
-  const est = document.getElementById('filter-boleta-estado')?.value||'';
-  const el = document.getElementById('lista-boletas');
-  const em = document.getElementById('empty-boletas');
-  if (!el) return;
-  let fl = boletas.filter(b =>
-    (!q || (b.num||'').includes(q) || (b.cliente||'').toLowerCase().includes(q)) &&
-    (!est || b.estado===est)
-  ).sort((a,b)=>(parseFecha(b.fecha)||'').localeCompare(parseFecha(a.fecha)||'')||(+b.num||0)-(+a.num||0));
-  if (!fl.length) { el.innerHTML=''; if(em) em.style.display=''; return; }
-  if(em) em.style.display='none';
-  el.innerHTML = fl.map(b => {
+function tarjetaBoleta(b) {
+    const resp=clienteBoleta(b)?.responsable||RESP_VEND[b.vend]||'';
     const pc = b.estado==='porcobrar', pa=pagoDeFactura(b.id);
     return `<div class="f-card es-boleta${pa?' pago-amarillo':''}">
       <div class="f-card-header">
         <div>
           <div class="f-card-title">${b.cliente||'Sin nombre'}${b.num?` <span style="font-weight:400;font-size:12px;color:var(--text3)">— <span class="tag-boleta">Boleta ${b.num}</span></span>`:''}</div>
-          <div class="f-card-sub">Fecha: ${fmtD(b.fecha)}${b.formaPago?' · '+b.formaPago:''}</div>
+          <div class="f-card-sub">Emisión: ${fmtD(b.fecha)}${resp?' · '+esc(resp):''}${b.formaPago?' · '+b.formaPago:''}</div>
         </div>
         <span class="badge ${pc?'badge-emitida':'badge-pagado'}">${pc?'Por cobrar':b.estado==='anulada'?'Anulada':'Cobrada'}</span>
       </div>
@@ -2225,7 +2228,20 @@ function renderBoletas() {
         <button class="btn btn-sm" style="color:var(--red);border-color:var(--red)" onclick="eliminarBoleta('${b.id}')">🗑 Eliminar</button>
       </div>
     </div>`;
-  }).join('');
+}
+function renderBoletas() {
+  const q = (document.getElementById('search-boleta')?.value||'').toLowerCase();
+  const est = document.getElementById('filter-boleta-estado')?.value||'';
+  const el = document.getElementById('lista-boletas');
+  const em = document.getElementById('empty-boletas');
+  if (!el) return;
+  let fl = boletas.filter(b =>
+    (!q || (b.num||'').includes(q) || (b.cliente||'').toLowerCase().includes(q)) &&
+    (!est || b.estado===est)
+  ).sort((a,b)=>(parseFecha(b.fecha)||'').localeCompare(parseFecha(a.fecha)||'')||(+b.num||0)-(+a.num||0));
+  if (!fl.length) { el.innerHTML=''; if(em) em.style.display=''; return; }
+  if(em) em.style.display='none';
+  el.innerHTML = fl.map(tarjetaBoleta).join('');
 }
 
 function marcarBoletaCobrada(id) { abrirModalFechaPago(id); }
@@ -2581,13 +2597,14 @@ function filtrarPorResponsable(resp) {
   document.getElementById('view-cobranza').classList.add('active');
   document.querySelectorAll('.nav-item')[2].classList.add('active');
   document.getElementById('topbar-title').textContent = 'Cobranza';
-  document.getElementById('topbar-sub').textContent = 'Seguimiento de facturas y pagos';
+  document.getElementById('topbar-sub').textContent = 'Seguimiento de facturas, boletas y pagos';
   fillResponsableSelect();
   fillClienteSelects();
   const fr = document.getElementById('filter-responsable');
   const fe = document.getElementById('filter-estado');
   const fc = document.getElementById('filter-cli');
   if(fr) fr.value = resp;
+  document.getElementById('filter-tipodoc').value='';
   if(fe) fe.value = 'porpagar';
   if(fc) fc.value = '';
   renderCobranza();

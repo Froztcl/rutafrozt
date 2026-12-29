@@ -5592,7 +5592,7 @@ async function abrirFichaVendedor(k){
    El CRM (crm.html) corre en un iframe y lee/guarda a través de window.__crmStore.
    Firestore, colección "crm": clientes (1 doc), facturas_0..7 (repartidas por id), boletas (1 doc): campo m = { id: JSON };
    historial y meta (última acción) en el doc "meta". Solo se guarda lo que cambió, ítem por ítem. */
-const CRM_VER = "20261229k";   // subir al cambiar crm.html (evita que quede la versión vieja en caché)
+const CRM_VER = "20261229l";   // subir al cambiar crm.html (evita que quede la versión vieja en caché)
 const CRM_TIPOS = { crm_clientes: "clientes", crm_facturas: "facturas", crm_boletas: "boletas", crm_pagos: "pagos" };
 const CRM_SHARDS = { clientes: 1, facturas: 8, boletas: 1, pagos: 1 };
 const crm = { cargado: false, cargando: null, data: { clientes: new Map(), facturas: new Map(), boletas: new Map(), pagos: new Map() }, meta: { historial: [], ultimaFecha: null, ultimaAccion: null }, unsub: null, pendientes: 0 };
