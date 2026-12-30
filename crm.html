@@ -1113,7 +1113,7 @@ async function subirCartola(file) {
     sinFac=[...sinFac.filter(m=>!leidos.has(m.h)&&!resueltos.has(m.h)),...res.sin.map(m=>({h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com,k:m.k,src:m.src||'t'}))].sort(masReciente); saveSin();
     res.rech.sort(masReciente); res.ya.sort((a,b)=>masReciente(a.m,b.m));
     concSesion=res; savePagos(); renderAll();
-    msg.innerHTML=`<div class="alert alert-success"><div>✅ ${res.movs} abonos leídos: <strong>${res.nuevos} por aprobar</strong>, ${res.ya.length} ya figuraban pagadas, ${res.antes+res.rech.length+res.otro} revisadas antes${res.otro?' ('+res.otro+' venían en el otro archivo del banco)':''}, ${res.propios?res.propios+' de la misma empresa (no se listan)':'0 de la misma empresa'} y ${res.sin.length} sin factura asignada. El archivo no quedó guardado.</div></div>`;
+    msg.innerHTML=`<div class="alert alert-success"><div>✅ ${res.movs} abonos leídos: <strong>${res.nuevos} por aprobar</strong>, ${res.ya.length} ya figuraban pagadas, ${res.antes+res.rech.length+res.otro} revisadas antes${res.otro?' ('+res.otro+' venían en el otro archivo del banco)':''}, ${res.propios?res.propios+' de la misma empresa (no se listan)':'0 de la misma empresa'}, ${res.sin.filter(m=>medioDe(m)).length} de medios de pago y ${res.sin.filter(m=>!medioDe(m)).length} sin factura ni boleta. El archivo no quedó guardado.</div></div>`;
   } catch(e) { msg.innerHTML='<div class="alert alert-danger">❌ '+esc(e.message)+'</div>'; }
   document.getElementById('conc-file').value='';
 }
@@ -1179,6 +1179,40 @@ function asignarSin(h,fid) {
   sinFac=sinFac.filter(x=>x.h!==h); saveSin(); savePagos(); renderAll();
 }
 // Al eliminarlo queda solo el código interno, para que no vuelva a aparecer si se sube la misma cartola
+// ── Medios de pago: transfieren ventas acumuladas, no se cruzan con facturas. Se separan solos por quién paga.
+// Los que Mario marca con el botón quedan como regla en crm/pagos (e:'m'): solo el nombre de quien paga y el medio.
+const MEDIOS = {fintoc:'Fintoc', flow:'Flow', mp:'Mercado Pago'};
+let medioAbierto = '';
+const claveMedio = q => normTxt(q);
+const reglaMedio = q => pagos.find(p=>p.e==='m'&&p.clave===claveMedio(q));
+function medioDe(m) {
+  const q=claveMedio(m.quien), r=reglaMedio(m.quien); if(r) return r.medio==='no'?'':r.medio;
+  if(/\bfintoc\b/.test(q)) return 'fintoc';
+  if(/\b76830014\b/.test(q)||/^flow\b/.test(q)) return 'flow';
+  if(/\bmercado ?pago\b/.test(q)) return 'mp';
+  return '';
+}
+function marcarMedio(h, medio) {
+  const m=sinFac.find(x=>x.h===h); if(!m) return; const n=sinFac.filter(x=>claveMedio(x.quien)===claveMedio(m.quien)).length;
+  const txt=medio==='no' ? '¿Sacar de '+MEDIOS[medioDe(m)]+' los pagos de '+m.quien+'?\nVuelven a la lista de pagos sin factura ni boleta.' : '¿Marcar a '+m.quien+' como '+MEDIOS[medio]+'?\n'+(n>1?'Sus '+n+' pagos':'Este pago')+' y los que lleguen después se separarán solos.';
+  if(!confirm(txt)) return;
+  const id='m_'+claveMedio(m.quien).replace(/ /g,'_').slice(0,60);
+  pagos=[...pagos.filter(p=>p.id!==id),{id,e:'m',clave:claveMedio(m.quien),medio}]; savePagos(); renderAll();
+}
+function vaciarMedio(medio) {
+  const l=sinFac.filter(m=>medioDe(m)===medio); if(!l.length||!confirm('¿Quitar de la lista los '+l.length+' pagos de '+MEDIOS[medio]+'?\nNo vuelven a aparecer aunque subas la misma cartola.')) return;
+  const hs=new Set(l.map(m=>m.h)); sinFac=sinFac.filter(m=>!hs.has(m.h));
+  pagos=[...pagos.filter(p=>!hs.has(p.id)),...l.map(m=>({id:m.h,e:'r',k:m.k,src:m.src}))]; saveSin(); savePagos(); renderAll();
+}
+function htmlMedios() {
+  const g={}; sinFac.forEach(m=>{ const x=medioDe(m); if(x) (g[x]=g[x]||[]).push(m); }); const ks=Object.keys(MEDIOS).filter(x=>g[x]); if(!ks.length) return '';
+  if(!g[medioAbierto]) medioAbierto='';
+  return `<div class="card" style="margin-top:16px"><div class="card-title">Medios de pago</div>
+    <div style="font-size:12px;color:var(--text2);margin:4px 0 10px">Transfieren ventas acumuladas, así que no se cruzan con facturas ni boletas. Toca uno para ver sus pagos.</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">${ks.map(x=>`<div class="stat-card${medioAbierto===x?' elegida':''}" style="flex:1;min-width:170px;cursor:pointer;padding:12px 14px" onclick="medioAbierto=medioAbierto==='${x}'?'':'${x}';renderConciliar()"><div class="stat-label">${MEDIOS[x]}</div><div class="stat-val" style="font-size:19px">${fmt(g[x].reduce((s,m)=>s+m.monto,0))}</div><div class="stat-change">${g[x].length} pago${g[x].length>1?'s':''}</div></div>`).join('')}</div>
+    ${medioAbierto?`<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><strong>${MEDIOS[medioAbierto]}</strong><button class="btn btn-sm btn-danger" onclick="vaciarMedio('${medioAbierto}')">Quitar todos de la lista</button></div>
+      ${g[medioAbierto].map(m=>`<div class="hist-row" style="gap:10px"><span>${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · ${esc(m.quien)}${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><span style="white-space:nowrap"><strong>${fmt(m.monto)}</strong> <button class="btn btn-sm" onclick="marcarMedio('${m.h}','no')">No es ${MEDIOS[medioAbierto]}</button></span></div>`).join('')}</div>`:''}</div>`;
+}
 function eliminarSin(h) { const m=sinFac.find(x=>x.h===h)||{}; sinFac=sinFac.filter(x=>x.h!==h); pagos=[...pagos.filter(p=>p.id!==h),{id:h,e:'r',k:m.k,src:m.src}]; saveSin(); savePagos(); renderAll(); }
 // Opciones de factura: primero las sugeridas y luego todas por N°, de la más nueva a la más antigua
 function opcionesFactura(lista, puntos, minimo) {
@@ -1223,13 +1257,15 @@ function renderConciliar() {
       </div></div>`; }).join('') || '<div class="empty-state"><div class="empty-icon">🏦</div><p>No hay pagos por aprobar.</p></div>';
   const s=concSesion, fila=(m,extra)=>`<div class="hist-row" style="gap:10px"><span>${fmtD(m.fecha)} · ${esc(m.quien)}${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><span style="white-space:nowrap"><strong>${fmt(m.monto)}</strong> ${extra||''}</span></div>`;
   const bloque=(t,l)=>l.length?`<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">${t} (${l.length})</summary><div style="margin-top:8px">${l.join('')}</div></details>`:'';
-  document.getElementById('conc-sin').innerHTML=!sinFac.length?'':`<div class="card" style="margin-top:16px"><div class="card-title">Pagos sin factura ni boleta (${sinFac.length})</div>
+  const sinRec=sinFac.filter(m=>!medioDe(m));
+  document.getElementById('conc-sin').innerHTML=htmlMedios()+(!sinRec.length?'':`<div class="card" style="margin-top:16px"><div class="card-title">Pagos sin factura ni boleta (${sinRec.length})</div>
     <div style="font-size:12px;color:var(--text2);margin:4px 0 8px">No se pudieron reconocer. Asígnales una factura o boleta, o elimínalos. Se mantienen aquí, solo en este computador, hasta que lo decidas.</div>
-    ${sinFac.map(m=>{ const w=normTxt(m.quien).split(' ').filter(x=>x.length>3), pt=f=>(saldo(f)===m.monto?2:0)+(normTxt(nombreFactura(f)).split(' ').some(x=>w.includes(x))?1:0);
+    ${sinRec.map(m=>{ const w=normTxt(m.quien).split(' ').filter(x=>x.length>3), pt=f=>(saldo(f)===m.monto?2:0)+(normTxt(nombreFactura(f)).split(' ').some(x=>w.includes(x))?1:0);
       const pg=docs.find(f=>f.estado==='pagado'&&f.total===m.monto&&!(f.pagosBanco||[]).length&&cercaPago(f,m));
       return `<div class="hist-row" style="gap:10px;flex-wrap:wrap"><span style="flex:1;min-width:220px">${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · <strong>${esc(m.quien)}</strong>${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}${pg?`<br><span style="font-size:12px;color:var(--amber)">Mismo monto que la ${esc(etq(pg))} de ${esc(nombreFactura(pg))}, ya pagada el ${fmtD(pg.fechaPago)}. Revisa si es ese pago o si te pagaron dos veces.</span>`:''}</span><strong style="white-space:nowrap">${fmt(m.monto)}</strong>
         <select class="btn btn-sm" style="max-width:230px" onchange="asignarSin('${m.h}',this.value)"><option value="">Asignar a factura o boleta…</option>${opcionesFactura(libres,pt,1)}</select>
-        <button class="btn btn-sm btn-danger" onclick="eliminarSin('${m.h}')">Eliminar</button></div>`; }).join('')}</div>`;
+        <button class="btn btn-sm btn-danger" onclick="eliminarSin('${m.h}')">Eliminar</button>
+        <span style="flex-basis:100%;display:flex;gap:6px;align-items:center;font-size:11px;color:var(--text3)">Es un medio de pago: ${Object.keys(MEDIOS).map(x=>`<button class="btn btn-sm" style="padding:2px 9px;font-size:11px" onclick="marcarMedio('${m.h}','${x}')">${MEDIOS[x]}</button>`).join('')}</span></div>`; }).join('')}</div>`);
   document.getElementById('conc-sesion').innerHTML=!s||!(s.ya.length+s.rech.length)?'':'<div style="font-size:12px;color:var(--text3);margin-top:20px">Lo siguiente solo se ve ahora: no se guarda y desaparece al cerrar o recargar.</div>'
     +bloque('Ya figuraban pagadas en Cobranza',s.ya.map(x=>fila(x.m,'→ '+esc(x.num||'—'))))
     +bloque('Rechazados o eliminados antes',s.rech.map((m,i)=>{ const q=libres.find(f=>saldo(f)===m.monto&&(rutFactura(f)===m.rut||normTxt(nombreFactura(f)).split(' ').some(x=>x.length>3&&normTxt(m.quien).split(' ').includes(x)))); return fila(m,`${q?`<span style="font-size:12px;color:var(--amber);font-weight:600">Coincide con ${esc(etq(q))}</span> `:''}<button class="btn btn-sm" onclick="traerRechazado(${i})">Volver a revisar</button>`); }));
