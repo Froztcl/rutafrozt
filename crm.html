@@ -1188,7 +1188,7 @@ const reglaMedio = q => pagos.find(p=>p.e==='m'&&p.clave===claveMedio(q));
 function medioDe(m) {
   const q=claveMedio(m.quien), r=reglaMedio(m.quien); if(r) return r.medio==='no'?'':r.medio;
   if(/\bfintoc\b/.test(q)) return 'fintoc';
-  if(/\b76830014\b/.test(q)||/^flow\b/.test(q)) return 'flow';
+  if(/\b(76830014|76644017)\b/.test(q)||/^flow\b/.test(q)) return 'flow';   // Flow S.A. (tarjetas) y Flow Pagos Chile SpA (otros medios)
   if(/\b76516950\b/.test(q)||/\bmercado ?pago\b/.test(q)) return 'mp';   // Mercado Pago Operadora S.A.
   return '';
 }
