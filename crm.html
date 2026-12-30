@@ -1189,7 +1189,7 @@ function medioDe(m) {
   const q=claveMedio(m.quien), r=reglaMedio(m.quien); if(r) return r.medio==='no'?'':r.medio;
   if(/\bfintoc\b/.test(q)) return 'fintoc';
   if(/\b76830014\b/.test(q)||/^flow\b/.test(q)) return 'flow';
-  if(/\bmercado ?pago\b/.test(q)) return 'mp';
+  if(/\b76516950\b/.test(q)||/\bmercado ?pago\b/.test(q)) return 'mp';   // Mercado Pago Operadora S.A.
   return '';
 }
 function marcarMedio(h, medio) {
