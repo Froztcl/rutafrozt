@@ -274,6 +274,7 @@ tbody tr:hover td { background: #fafaf8; }
 
 .stat-card.elegida { border-color: var(--green) !important; box-shadow: 0 0 0 2px var(--green-light); }
 .f-card.es-boleta, .stat-card.es-boleta { background: #eff8ff; border-color: #bae0fd; }
+.tag-factura { background: #ece8e1; color: #44403a; border-radius: 6px; padding: 1px 7px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .tag-boleta { background: #dbeefe; color: #075985; border-radius: 6px; padding: 1px 7px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .f-card.pago-amarillo { background: #fefce8; border-color: #facc15; }
 @media (max-width: 1000px) { .stats-grid { grid-template-columns: repeat(2,1fr) !important; } }
@@ -1005,7 +1006,7 @@ const codK = (quien,monto,fecha) => codigo(['k',palabras(quien).join(' '),monto,
 async function repetidosOtroArchivo(nuevos) {
   const src=nuevos[0]&&(nuevos[0].src||'t'), rep=new Set(); if(!src) return rep;
   const otros=[];
-  for(const p of [...pagos,...sinFac]) { if((p.src||'t')===src) continue; if(p.k) otros.push({k:p.k}); else if(p.quien) otros.push({k:await codK(p.quien,p.monto,p.fecha)}); }
+  for(const p of [...pagos,...sinFac]) { if((p.src||'t')===src) continue; if(p.k) otros.push({k:p.k,p}); else if(p.quien) otros.push({k:await codK(p.quien,p.monto,p.fecha),p}); }
   // aprobados antes de existir k: se reconocen por monto y fecha en la factura
   const conK=new Set(pagos.filter(p=>p.k).map(p=>p.id)), viejos={};
   documentos().forEach(f=>(f.pagosBanco||[]).forEach(b=>{ if(conK.has(b.h)||(b.src||'t')===src) return; const v=viejos[b.h]=viejos[b.h]||{monto:0,fecha:b.fecha}; v.monto+=b.monto; }));
@@ -1013,7 +1014,8 @@ async function repetidosOtroArchivo(nuevos) {
   for(const m of [...nuevos].sort((a,b)=>a.fecha.localeCompare(b.fecha))) {
     if(/pago a proveedores/.test(m.quien)) continue;
     let hallado=false;
-    for(let d=5; d>=0&&!hallado; d--) { const k=await codK(m.quien,m.monto,masDias(m.fecha,src==='m'?-d:5-d)), i=otros.findIndex(o=>o.k===k); if(i>=0){ otros.splice(i,1); hallado=true; } }
+    for(let d=5; d>=0&&!hallado; d--) { const k=await codK(m.quien,m.monto,masDias(m.fecha,src==='m'?-d:5-d)), i=otros.findIndex(o=>o.k===k); if(i>=0){ const o=otros.splice(i,1)[0].p; hallado=true;
+      if(src==='t'&&o.quien&&!o.hora&&horaDe(m)) { o.fecha=m.fecha; o.hora=horaDe(m); } } }   // Transferencias Recibidas trae la hora y la fecha real del pago
     if(!hallado) { const i=lv.findIndex(v=>{ const dif=Math.round((new Date(m.fecha)-new Date(v.fecha))/864e5)*(src==='m'?1:-1); return v.monto===m.monto&&dif>=0&&dif<=5; }); if(i>=0){ lv.splice(i,1); hallado=true; } }
     if(hallado) rep.add(m.h);
   }
@@ -1241,12 +1243,12 @@ function renderConciliar() {
     const r=repartir(p), q=normTxt(p.quien), cl=new Set(r.partes.map(x=>rutFactura(x.f)));
     const pts=f=>(saldo(f)===p.monto?4:0)+(cl.has(rutFactura(f))?2:0)+(normTxt(nombreFactura(f)+' '+(f.clienteNombre||'')).split(' ').some(w=>w.length>3&&q.includes(w))?1:0);
     return `<div class="f-card pago-amarillo">
-      <div class="f-card-header"><div><div class="f-card-title">${fmt(p.monto)} <span style="font-weight:400;font-size:13px;color:var(--text2)">· pagado el ${fmtD(p.fecha)}${p.hora?' a las '+esc(p.hora):''}</span></div><div class="f-card-sub">${esc(p.quien)}</div></div>
+      <div class="f-card-header"><div><div class="f-card-title">${fmt(p.monto)} <span style="font-weight:400;font-size:13px;color:var(--text2)">· pagado el ${fmtD(p.fecha)}${p.hora?' a las '+esc(p.hora):' <span style="font-size:11px;color:var(--text3)">(sin hora: sube Transferencias Recibidas para completarla)</span>'}</span></div><div class="f-card-sub">${esc(p.quien)}</div></div>
         <span class="badge ${p.tipo==='calza'?'badge-pagado':'badge-warn'}">${p.tipo==='calza'?'✓ Calza':'Por revisar'}</span></div>
       <div style="font-size:12px;color:var(--text2);margin-bottom:8px">${esc(p.motivo)}</div>
       ${p.aviso?`<div style="font-size:12px;color:var(--red);font-weight:600;margin-bottom:8px">⚠️ ${esc(p.aviso)}</div>`:''}
       ${(p.facs||[]).map(id=>{ const x=r.partes.find(y=>y.f.id===id), f=docs.find(y=>y.id===id); if(!f) return '';
-        return `<div class="hist-row" style="gap:10px"><span><strong>${etqH(f)}</strong> ${esc(nombreFactura(f))} <span style="color:var(--text3)">· emitida ${fmtD(f.fecha)} · debe ${fmt(saldo(f))}</span></span>
+        return `<div class="hist-row" style="gap:10px"><span><strong>${f._bo?etqH(f):`<span class="tag-factura">Factura ${esc(etq(f))}</span>`}</strong> ${esc(nombreFactura(f))} <span style="color:var(--text3)">· emitida ${fmtD(f.fecha)} · debe ${fmt(saldo(f))}</span></span>
           <span style="white-space:nowrap;font-weight:600;color:${x&&!x.queda?'var(--green)':'var(--amber)'}">${x?(x.queda?'Queda debiendo '+fmt(x.queda):'Queda pagada'):'—'} <button class="btn btn-sm btn-icon" title="Quitar" onclick="cambiarFacs('${p.id}','${esc(id)}',true)">✕</button></span></div>`; }).join('')}
       ${r.partes.length&&r.resta?`<div style="font-size:12px;color:var(--red);font-weight:600;margin-top:6px">Sobran ${fmt(r.resta)} respecto de lo que deben esas facturas</div>`:''}
       ${r.problemas.length?`<div style="font-size:12px;color:var(--amber);font-weight:600;margin-top:6px">${r.problemas.map(esc).join('<br>')}</div>`:''}
