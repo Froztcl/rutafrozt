@@ -310,10 +310,17 @@ body.solo-ver [onchange*="cambiarFacs("],
 body.solo-ver .nav-item[data-label="Importar BSALE"],
 body.solo-ver [onclick*="restore-input"],
 body.solo-ver .topbar [onclick*="'importar'"],
+body.solo-ver .busca-doc,
 body.solo-ver .conc-editar { display: none !important; }
 body.solo-ver [onchange*="cambiarEstado("] { display: none !important; }
 .aviso-ver { display: none; background: #eef2ff; color: #3730a3; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; }
 body.solo-ver .aviso-ver { display: inline-block; }
+#buscador { position: fixed; z-index: 900; width: min(460px, calc(100vw - 24px)); background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.18); display: flex; flex-direction: column; overflow: hidden; }
+#buscador input { margin: 10px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: 14px; }
+#buscador .bl { overflow-y: auto; padding-bottom: 6px; }
+#buscador .bg { font-size: 11px; font-weight: 600; color: var(--text3); padding: 8px 14px 3px; }
+#buscador .bo { font-size: 13px; padding: 7px 14px; cursor: pointer; }
+#buscador .bo.act, #buscador .bo:hover { background: #e6f4ec; }
 .tag-factura { background: #ece8e1; color: #44403a; border-radius: 6px; padding: 1px 7px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .tag-boleta { background: #dbeefe; color: #075985; border-radius: 6px; padding: 1px 7px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .f-card.pago-amarillo { background: #fefce8; border-color: #facc15; }
@@ -1052,12 +1059,14 @@ async function repetidosOtroArchivo(nuevos) {
   const conK=new Set(pagos.filter(p=>p.k).map(p=>p.id)), viejos={};
   documentos().forEach(f=>(f.pagosBanco||[]).forEach(b=>{ if(conK.has(b.h)||(b.src||'t')===src) return; const v=viejos[b.h]=viejos[b.h]||{monto:0,fecha:b.fecha}; v.monto+=b.monto; }));
   const lv=Object.values(viejos);
-  for(const m of [...nuevos].sort((a,b)=>a.fecha.localeCompare(b.fecha))) {
+  for(const m of [...nuevos].sort((a,b)=>(a.fb||a.fecha).localeCompare(b.fb||b.fecha))) {
+    const mf=m.fb||m.fecha;
     if(/pago a proveedores/.test(m.quien)) continue;
     let hallado=false;
-    for(let d=5; d>=0&&!hallado; d--) { const k=await codK(m.quien,m.monto,masDias(m.fecha,src==='m'?-d:5-d)), i=otros.findIndex(o=>o.k===k); if(i>=0){ const o=otros.splice(i,1)[0].p; hallado=true;
-      if(src==='t'&&o.quien&&!o.hora&&horaDe(m)) { o.fecha=m.fecha; o.hora=horaDe(m); } } }   // Transferencias Recibidas trae la hora y la fecha real del pago
-    if(!hallado) { const i=lv.findIndex(v=>{ const dif=Math.round((new Date(m.fecha)-new Date(v.fecha))/864e5)*(src==='m'?1:-1); return v.monto===m.monto&&dif>=0&&dif<=5; }); if(i>=0){ lv.splice(i,1); hallado=true; } }
+    for(let d=5; d>=0&&!hallado; d--) { const k=await codK(m.quien,m.monto,masDias(mf,src==='m'?-d:5-d)), i=otros.findIndex(o=>o.k===k); if(i>=0){ const o=otros.splice(i,1)[0].p; hallado=true;
+      if(src==='t'&&o.quien&&!o.hora&&horaDe(m)) { o.fecha=m.fecha; o.hora=horaDe(m); delete o.est; }
+      if(src==='t'&&o.e==='a') corregirFecha(o.id,m.fecha); } }   // Transferencias Recibidas trae la hora y la fecha real del pago
+    if(!hallado) { const i=lv.findIndex(v=>{ const dif=Math.round((new Date(mf)-new Date(v.fecha))/864e5)*(src==='m'?1:-1); return v.monto===m.monto&&dif>=0&&dif<=5; }); if(i>=0){ lv.splice(i,1); hallado=true; } }
     if(hallado) rep.add(m.h);
   }
   return rep;
@@ -1122,6 +1131,15 @@ function cruzar(m, usadas) {
 cruzar.cerradas = new Set();
 const cercaPago = (f,m) => !!f.fechaPago && Math.abs(new Date(parseFecha(f.fechaPago))-new Date(m.fecha))<=10*864e5;
 
+// Corrige la fecha de un pago ya aprobado que quedó con la fecha adelantada del banco, usando la real de Transferencias Recibidas
+let corregidas = [];
+const FECHA_ADELANTADA = '2027-01-04';   // aprobados el 30-12-2026, antes de que la app evitara las fechas futuras
+function corregirFecha(h, fecha) {
+  const f1=d=>{ const b=(d.pagosBanco||[]).find(x=>x.h===h); if(!b||b.fecha===fecha||!(b.est||b.fecha>hoyISO()||b.fecha===FECHA_ADELANTADA)) return d;
+    corregidas.push(etq(d)); const {est,...lim}=b;
+    return {...d,fechaPago:d.fechaPago===b.fecha?fecha:d.fechaPago,pagosBanco:d.pagosBanco.map(x=>x===b?{...lim,fecha}:x)}; };
+  facturas=facturas.map(f1); boletas=boletas.map(f1);
+}
 async function subirCartola(file) {
   const msg=document.getElementById('conc-msg');
   if(!file) return;
@@ -1137,6 +1155,11 @@ async function subirCartola(file) {
     const cont={};
     for(const m of movs){ const k=[m.fecha,m.hora,m.desc||m.rut,m.monto].join('|'); cont[k]=(cont[k]||0)+1; m.h=await codigoMov(m,cont[k]); }
     for(const m of movs) m.k=await codK(m.quien,m.monto,m.fecha);
+    // el banco adelanta la fecha contable (feriados, fin de semana): un pago nunca queda con fecha futura
+    const hoyP=hoyISO(), prev=new Map(sinFac.map(x=>[x.h,x]));
+    for(const m of movs) { m.fb=m.fecha; if(m.fecha>hoyP){ m.fecha=hoyP; m.est=true; }
+      const a=prev.get(m.h); if(a&&a.fecha<m.fecha){ m.fecha=a.fecha; m.est=a.est; } if(a&&a.hora&&!m.hora){ m.hora=a.hora; m.est=a.est; } }
+    corregidas=[];
     const vistos=new Map(pagos.map(p=>[p.id,p.e])), carga='c'+Date.now(), ahora=new Date().toISOString();
     const usadas=new Set(pagosPend().flatMap(p=>p.facs||[]));
     cruzar.cerradas=new Set();
@@ -1153,17 +1176,17 @@ async function subirCartola(file) {
     lista.forEach(m=>{ const o=lista.find(q=>q!==m&&q.rut===m.rut&&q.monto===m.monto&&Math.abs(new Date(q.fecha)-new Date(m.fecha))<=5*864e5); const p=o&&pagos.find(z=>z.id===m.h&&z.e==='p'); if(p) { p.tipo='revisar'; p.aviso='Hay otra transferencia igual del mismo pagador el '+fmtD(o.fecha)+': confirma que no sea un pago repetido'; } });
     // la lista guardada se junta con lo nuevo; sale de ella lo que ahora sí cruzó o ya se resolvió
     const leidos=new Set(movs.map(m=>m.h)), resueltos=new Set(pagos.map(p=>p.id));
-    sinFac=[...sinFac.filter(m=>!leidos.has(m.h)&&!resueltos.has(m.h)),...res.sin.map(m=>({h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com,k:m.k,src:m.src||'t'}))].sort(masReciente); saveSin();
+    sinFac=[...sinFac.filter(m=>!leidos.has(m.h)&&!resueltos.has(m.h)),...res.sin.map(m=>({h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com,k:m.k,src:m.src||'t',...(m.est?{est:true}:{})}))].sort(masReciente); saveSin();
     res.rech.sort(masReciente); res.ya.sort((a,b)=>masReciente(a.m,b.m));
-    concSesion=res; savePagos(); renderAll();
-    msg.innerHTML=`<div class="alert alert-success"><div>✅ ${res.movs} abonos leídos: <strong>${res.nuevos} por aprobar</strong>, ${res.ya.length} ya figuraban pagadas, ${res.antes+res.rech.length+res.otro} revisadas antes${res.otro?' ('+res.otro+' venían en el otro archivo del banco)':''}, ${res.propios?res.propios+' de la misma empresa (no se listan)':'0 de la misma empresa'}, ${res.sin.filter(m=>medioDe(m)).length} de medios de pago y ${res.sin.filter(m=>!medioDe(m)).length} sin factura ni boleta. El archivo no quedó guardado.</div></div>`;
+    concSesion=res; if(corregidas.length){ registrarActividad('Fecha de pago corregida: '+corregidas.join(', ')); save(); } savePagos(); renderAll();
+    msg.innerHTML=`<div class="alert alert-success"><div>✅ ${res.movs} abonos leídos: <strong>${res.nuevos} por aprobar</strong>, ${res.ya.length} ya figuraban pagadas, ${res.antes+res.rech.length+res.otro} revisadas antes${res.otro?' ('+res.otro+' venían en el otro archivo del banco)':''}, ${res.propios?res.propios+' de la misma empresa (no se listan)':'0 de la misma empresa'}, ${res.sin.filter(m=>medioDe(m)).length} de medios de pago y ${res.sin.filter(m=>!medioDe(m)).length} sin factura ni boleta. El archivo no quedó guardado.</div>${corregidas.length?`<div style="margin-top:6px">📅 Fecha de pago corregida con la fecha real de la transferencia: <strong>${corregidas.map(esc).join(', ')}</strong>.</div>`:''}</div>`;
   } catch(e) { msg.innerHTML='<div class="alert alert-danger">❌ '+esc(e.message)+'</div>'; }
   document.getElementById('conc-file').value='';
 }
 // Orden de llegada de las transferencias: la última primero
 const horaDe = m => (String(m.hora||'').match(/(\d{1,2}):(\d{2})/)||[]).slice(1).map(x=>x.padStart(2,'0')).join(':');
 const masReciente = (a,b) => (b.fecha+' '+horaDe(b)).localeCompare(a.fecha+' '+horaDe(a));
-function nuevoPago(m,x,carga,ahora){ return {id:m.h,e:'p',carga,creado:ahora,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,tipo:x.tipo,motivo:m.porNombre?x.motivo.replace('Mismo RUT','Mismo nombre (este archivo no trae el RUT)'):x.motivo,facs:x.facs||[],k:m.k,src:m.src||'t'}; }
+function nuevoPago(m,x,carga,ahora){ return {id:m.h,e:'p',carga,creado:ahora,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,tipo:x.tipo,motivo:m.porNombre?x.motivo.replace('Mismo RUT','Mismo nombre (este archivo no trae el RUT)'):x.motivo,facs:x.facs||[],k:m.k,src:m.src||'t',...(m.est?{est:true}:{})}; }
 function savePagos(){ crmStore.setItem('crm_pagos', JSON.stringify(pagos)); }
 
 // Reparte el monto en las facturas elegidas, de la más antigua a la más nueva
@@ -1180,16 +1203,17 @@ function repartir(p) {
 }
 function aprobarPago(id) {
   const p=pagos.find(x=>x.id===id&&x.e==='p'); if(!p) return;
+  if(p.fecha>hoyISO()) { p.fecha=hoyISO(); p.est=true; }
   const r=repartir(p); if(r.problemas.length){ alert(r.problemas.join('\n')); return; }
   const det=r.partes.map(x=>etq(x.f)+' '+nombreFactura(x.f)+': '+fmt(x.v)+(x.queda?' (queda debiendo '+fmt(x.queda)+')':' → PAGADA')).join('\n');
   if(!confirm('Aprobar pago de '+fmt(p.monto)+' del '+fmtD(p.fecha)+'\n'+p.quien+'\n\n'+det+(r.resta?'\n\n⚠️ Sobran '+fmt(r.resta)+' que no quedarán registrados en ninguna factura.':'')+(p.aviso?'\n\n⚠️ '+p.aviso:''))) return;
   const porId=new Map(r.partes.map(x=>[x.f.id,x]));
   facturas=facturas.map(f=>{ const x=porId.get(f.id); if(!x) return f;
     const pagado=(f.pagado||0)+x.v, todo=pagado>=f.total;
-    return {...f,pagado:todo?f.total:pagado,estado:todo?'pagado':'porpagar',fechaPago:todo?p.fecha:(f.fechaPago||null),pagosBanco:[...(f.pagosBanco||[]),{h:p.id,monto:x.v,fecha:p.fecha,src:p.src||'t'}]}; });
+    return {...f,pagado:todo?f.total:pagado,estado:todo?'pagado':'porpagar',fechaPago:todo?p.fecha:(f.fechaPago||null),pagosBanco:[...(f.pagosBanco||[]),{h:p.id,monto:x.v,fecha:p.fecha,src:p.src||'t',...(p.est?{est:true}:{})}]}; });
   boletas=boletas.map(b=>{ const x=porId.get(b.id); if(!x) return b;
     const pagado=(b.pagado||0)+x.v, todo=pagado>=b.total;
-    return {...b,pagado:todo?b.total:pagado,estado:todo?'cobrada':'porcobrar',fechaPago:todo?p.fecha:(b.fechaPago||null),pagosBanco:[...(b.pagosBanco||[]),{h:p.id,monto:x.v,fecha:p.fecha,src:p.src||'t'}]}; });
+    return {...b,pagado:todo?b.total:pagado,estado:todo?'cobrada':'porcobrar',fechaPago:todo?p.fecha:(b.fechaPago||null),pagosBanco:[...(b.pagosBanco||[]),{h:p.id,monto:x.v,fecha:p.fecha,src:p.src||'t',...(p.est?{est:true}:{})}]}; });
   pagos=pagos.map(x=>x.id===id?{id,e:'a',k:x.k,src:x.src}:x);
   registrarActividad('Pago del banco aprobado: '+r.partes.map(x=>etq(x.f)).join(', ')); save(); savePagos(); renderAll();
 }
@@ -1213,7 +1237,7 @@ function eliminarCartola() { concSesion=null; document.getElementById('conc-msg'
 function cambiarFacs(id,fid,quitar){ if(!fid) return; pagos=pagos.map(p=>p.id===id?{...p,facs:quitar?p.facs.filter(x=>x!==fid):[...new Set([...(p.facs||[]),fid])]}:p); savePagos(); renderAll(); }
 function traerRechazado(i) {
   const m=concSesion&&concSesion.rech.splice(i,1)[0]; if(!m) return;
-  pagos=pagos.filter(p=>p.id!==m.h); sinFac=[...sinFac.filter(x=>x.h!==m.h),{h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com,k:m.k,src:m.src||'t'}].sort(masReciente);
+  pagos=pagos.filter(p=>p.id!==m.h); sinFac=[...sinFac.filter(x=>x.h!==m.h),{h:m.h,fecha:m.fecha,hora:horaDe(m),monto:m.monto,quien:m.quien,com:m.com,k:m.k,src:m.src||'t',...(m.est?{est:true}:{})}].sort(masReciente);
   saveSin(); savePagos(); renderAll();
 }
 function asignarSin(h,fid) {
@@ -1256,7 +1280,7 @@ function htmlMedios() {
     ${medioAbierto?`<div style="margin-top:12px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><strong>${MEDIOS[medioAbierto]}</strong><button class="btn btn-sm btn-danger" onclick="vaciarMedio('${medioAbierto}')">Quitar todos de la lista</button></div>
       ${g[medioAbierto].map(m=>`<div class="hist-row" style="gap:10px"><span>${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · ${esc(m.quien)}${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><span style="white-space:nowrap"><strong>${fmt(m.monto)}</strong> <button class="btn btn-sm" onclick="marcarMedio('${m.h}','no')">No es ${MEDIOS[medioAbierto]}</button></span></div>`).join('')}</div>`:''}</div>`;
 }
-function eliminarSin(h) { const m=sinFac.find(x=>x.h===h)||{}; sinFac=sinFac.filter(x=>x.h!==h); pagos=[...pagos.filter(p=>p.id!==h),{id:h,e:'r',k:m.k,src:m.src}]; saveSin(); savePagos(); renderAll(); }
+function eliminarSin(h) { const m=sinFac.find(x=>x.h===h); if(!m||!confirm('¿Eliminar este pago de la lista?\n'+fmt(m.monto)+' de '+m.quien+' ('+fmtD(m.fecha)+')\n\nNo volverá a aparecer aunque subas la misma cartola. Para recuperarlo: “Rechazados o eliminados antes” → “Volver a revisar”.')) return; sinFac=sinFac.filter(x=>x.h!==h); pagos=[...pagos.filter(p=>p.id!==h),{id:h,e:'r',k:m.k,src:m.src}]; saveSin(); savePagos(); renderAll(); }
 // Opciones de factura: primero las sugeridas y luego todas por N°, de la más nueva a la más antigua
 function opcionesFactura(lista, puntos, minimo) {
   const n=f=>parseInt(String(f.num||'').replace(/\D/g,''),10)||0, l=[...lista].sort((a,b)=>n(b)-n(a));
@@ -1265,6 +1289,27 @@ function opcionesFactura(lista, puntos, minimo) {
   const g=(t,x)=>x.length?`<optgroup label="${t}">${x.map(op).join('')}</optgroup>`:'';
   return g('★ Sugeridas',sug)+g('Facturas, por N°',resto.filter(f=>!f._bo))+g('Boletas, por N°',resto.filter(f=>f._bo));
 }
+// Buscador para elegir factura o boleta: filtra por nombre, número o monto las opciones del selector
+function abrirBuscador(btn) {
+  cerrarBuscador();
+  const sel=btn.nextElementSibling, d=document.createElement('div'); d.id='buscador';
+  d.innerHTML='<input type="text" placeholder="Escribe el nombre, número o monto…" autocomplete="off"><div class="bl"></div>'; document.body.appendChild(d);
+  const inp=d.firstChild, lista=d.lastChild, r=btn.getBoundingClientRect(), abajo=innerHeight-r.bottom-16, arriba=r.top-16, sube=abajo<300&&arriba>abajo;
+  d.style.left=Math.max(12,Math.min(r.left,innerWidth-d.offsetWidth-12))+'px'; d.style.maxHeight=Math.min(420,sube?arriba:abajo)+'px';
+  if(sube) d.style.bottom=(innerHeight-r.top+6)+'px'; else d.style.top=(r.bottom+6)+'px';
+  const ops=[...sel.querySelectorAll('option')].filter(o=>o.value).map(o=>({v:o.value,t:o.textContent,g:o.parentNode.label||'',b:normTxt(o.textContent)+' '+(o.textContent.split('$').pop()||'').replace(/\D/g,'')}));
+  let vis=[], act=0;
+  const pintar=()=>{ const q=normTxt(inp.value).split(' ').filter(Boolean); vis=ops.filter(o=>q.every(w=>o.b.includes(w))); act=0; let g='';
+    lista.innerHTML=vis.length?vis.map((o,i)=>(o.g!==g?`<div class="bg">${esc(g=o.g)}</div>`:'')+`<div class="bo${i?'':' act'}" data-i="${i}">${esc(o.t)}</div>`).join(''):'<div class="bg" style="padding-bottom:10px">Ninguna factura ni boleta por cobrar coincide.</div>'; lista.scrollTop=0; };
+  const elegir=i=>{ const o=vis[i]; if(!o) return; cerrarBuscador(); sel.value=o.v; sel.dispatchEvent(new Event('change')); };
+  const mover=n=>{ const l=lista.querySelectorAll('.bo'); if(!l.length) return; l[act].classList.remove('act'); act=Math.max(0,Math.min(l.length-1,act+n)); l[act].classList.add('act'); l[act].scrollIntoView({block:'nearest'}); };
+  inp.oninput=pintar;
+  inp.onkeydown=e=>{ if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); mover(e.key==='ArrowDown'?1:-1); } else if(e.key==='Enter'){ e.preventDefault(); elegir(act); } else if(e.key==='Escape') cerrarBuscador(); };
+  lista.onclick=e=>{ const o=e.target.closest('.bo'); if(o) elegir(+o.dataset.i); };
+  pintar(); inp.focus({preventScroll:true});
+}
+function cerrarBuscador(){ const d=document.getElementById('buscador'); if(d) d.remove(); }
+document.addEventListener('mousedown',e=>{ if(!e.target.closest('#buscador')) cerrarBuscador(); });
 function irConciliar(){ showView('conciliar',document.querySelector('.nav-item[data-label="Conciliar pagos"]')); }
 
 function renderPorAprobar() {
@@ -1284,7 +1329,7 @@ function renderConciliar() {
     const r=repartir(p), q=normTxt(p.quien), cl=new Set(r.partes.map(x=>rutFactura(x.f)));
     const pts=f=>(saldo(f)===p.monto?4:0)+(cl.has(rutFactura(f))?2:0)+(normTxt(nombreFactura(f)+' '+(f.clienteNombre||'')).split(' ').some(w=>w.length>3&&q.includes(w))?1:0);
     return `<div class="f-card pago-amarillo">
-      <div class="f-card-header"><div><div class="f-card-title">${fmt(p.monto)} <span style="font-weight:400;font-size:13px;color:var(--text2)">· pagado el ${fmtD(p.fecha)}${p.hora?' a las '+esc(p.hora):' <span style="font-size:11px;color:var(--text3)">(sin hora: sube Transferencias Recibidas para completarla)</span>'}</span></div><div class="f-card-sub">${esc(p.quien)}</div></div>
+      <div class="f-card-header"><div><div class="f-card-title">${fmt(p.monto)} <span style="font-weight:400;font-size:13px;color:var(--text2)">· pagado el ${fmtD(p.fecha)}${p.hora?' a las '+esc(p.hora):' <span style="font-size:11px;color:var(--text3)">('+(p.est?'fecha y hora por confirmar':'sin hora')+': sube Transferencias Recibidas para completarla'+(p.est?'s':'')+')</span>'}</span></div><div class="f-card-sub">${esc(p.quien)}</div></div>
         <span class="badge ${p.tipo==='calza'?'badge-pagado':'badge-warn'}">${p.tipo==='calza'?'✓ Calza':'Por revisar'}</span></div>
       <div style="font-size:12px;color:var(--text2);margin-bottom:8px">${esc(p.motivo)}</div>
       ${p.aviso?`<div style="font-size:12px;color:var(--red);font-weight:600;margin-bottom:8px">⚠️ ${esc(p.aviso)}</div>`:''}
@@ -1296,7 +1341,7 @@ function renderConciliar() {
       <div class="f-actions">
         <button class="btn btn-sm btn-primary" ${r.problemas.length?'disabled style="opacity:.45;cursor:not-allowed"':''} onclick="aprobarPago('${p.id}')">✓ Aprobar pago</button>
         <button class="btn btn-sm btn-danger" onclick="rechazarPago('${p.id}')">Rechazar</button>
-        <select class="btn btn-sm" style="max-width:320px" onchange="cambiarFacs('${p.id}',this.value)"><option value="">+ Agregar factura o boleta…</option>${opcionesFactura(libres,pts,1)}</select>
+        <span class="busca-doc"><button class="btn btn-sm" onclick="abrirBuscador(this)">🔍 Agregar factura o boleta…</button><select hidden onchange="cambiarFacs('${p.id}',this.value)"><option value=""></option>${opcionesFactura(libres,pts,1)}</select></span>
       </div></div>`; }).join('') || '<div class="empty-state"><div class="empty-icon">🏦</div><p>No hay pagos por aprobar.</p></div>';
   const s=concSesion, fila=(m,extra)=>`<div class="hist-row" style="gap:10px"><span>${fmtD(m.fecha)} · ${esc(m.quien)}${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><span style="white-space:nowrap"><strong>${fmt(m.monto)}</strong> ${extra||''}</span></div>`;
   const bloque=(t,l)=>l.length?`<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">${t} (${l.length})</summary><div style="margin-top:8px">${l.join('')}</div></details>`:'';
@@ -1306,7 +1351,7 @@ function renderConciliar() {
     ${sinRec.map(m=>{ const w=normTxt(m.quien).split(' ').filter(x=>x.length>3), pt=f=>(saldo(f)===m.monto?2:0)+(normTxt(nombreFactura(f)).split(' ').some(x=>w.includes(x))?1:0);
       const pg=docs.find(f=>f.estado==='pagado'&&f.total===m.monto&&!(f.pagosBanco||[]).length&&cercaPago(f,m));
       return `<div class="hist-row" style="gap:10px;flex-wrap:wrap"><span style="flex:1;min-width:220px">${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · <strong>${esc(m.quien)}</strong>${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}${pg?`<br><span style="font-size:12px;color:var(--amber)">Mismo monto que la ${esc(etq(pg))} de ${esc(nombreFactura(pg))}, ya pagada el ${fmtD(pg.fechaPago)}. Revisa si es ese pago o si te pagaron dos veces.</span>`:''}</span><strong style="white-space:nowrap">${fmt(m.monto)}</strong>
-        <select class="btn btn-sm" style="max-width:230px" onchange="asignarSin('${m.h}',this.value)"><option value="">Asignar a factura o boleta…</option>${opcionesFactura(libres,pt,1)}</select>
+        <span class="busca-doc"><button class="btn btn-sm" onclick="abrirBuscador(this)">🔍 Asignar a factura o boleta…</button><select hidden onchange="asignarSin('${m.h}',this.value)"><option value=""></option>${opcionesFactura(libres,pt,1)}</select></span>
         <button class="btn btn-sm btn-danger" onclick="eliminarSin('${m.h}')">Eliminar</button>
         <span style="flex-basis:100%;display:flex;gap:6px;align-items:center;font-size:11px;color:var(--text3)">Es un medio de pago: ${Object.keys(MEDIOS).map(x=>`<button class="btn btn-sm" style="padding:2px 9px;font-size:11px" onclick="marcarMedio('${m.h}','${x}')">${MEDIOS[x]}</button>`).join('')}</span></div>`; }).join('')}</div>`);
   document.getElementById('conc-sesion').innerHTML=!s||!(s.ya.length+s.rech.length)?'':'<div style="font-size:12px;color:var(--text3);margin-top:20px">Lo siguiente solo se ve ahora: no se guarda y desaparece al cerrar o recargar.</div>'
