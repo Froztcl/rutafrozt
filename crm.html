@@ -281,6 +281,7 @@ body.solo-ver [onclick*="vaciarMedio("],
 body.solo-ver [onclick*="traerRechazado("],
 body.solo-ver [onclick*="asignarSin("],
 body.solo-ver [onclick*="eliminarSin("],
+body.solo-ver [onclick*="eliminarTodosSin("],
 body.solo-ver [onclick*="aprobarPago("],
 body.solo-ver [onclick*="rechazarPago("],
 body.solo-ver [onclick*="deshacerPago("],
@@ -1281,6 +1282,14 @@ function htmlMedios() {
       ${g[medioAbierto].map(m=>`<div class="hist-row" style="gap:10px"><span>${fmtD(m.fecha)}${m.hora?' '+esc(m.hora):''} · ${esc(m.quien)}${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><span style="white-space:nowrap"><strong>${fmt(m.monto)}</strong> <button class="btn btn-sm" onclick="marcarMedio('${m.h}','no')">No es ${MEDIOS[medioAbierto]}</button></span></div>`).join('')}</div>`:''}</div>`;
 }
 function eliminarSin(h) { const m=sinFac.find(x=>x.h===h); if(!m||!confirm('¿Eliminar este pago de la lista?\n'+fmt(m.monto)+' de '+m.quien+' ('+fmtD(m.fecha)+')\n\nNo volverá a aparecer aunque subas la misma cartola. Para recuperarlo: “Rechazados o eliminados antes” → “Volver a revisar”.')) return; sinFac=sinFac.filter(x=>x.h!==h); pagos=[...pagos.filter(p=>p.id!==h),{id:h,e:'r',k:m.k,src:m.src}]; saveSin(); savePagos(); renderAll(); }
+// Vacía la lista de pagos sin factura ni boleta (los de medios de pago no se tocan). Queda solo el código, para que no reaparezcan
+function eliminarTodosSin() {
+  const l=sinFac.filter(m=>!medioDe(m)); if(!l.length) return;
+  const f=l.map(m=>m.fecha).sort();
+  if(!confirm('¿Eliminar los '+l.length+' pagos sin factura ni boleta?\nSuman '+fmt(l.reduce((s,m)=>s+m.monto,0))+', del '+fmtD(f[0])+' al '+fmtD(f[f.length-1])+'.\n\nNo cambia ninguna factura ni boleta, ni los pagos por aprobar. No volverán a aparecer aunque subas la misma cartola.')) return;
+  const hs=new Set(l.map(m=>m.h)); sinFac=sinFac.filter(m=>!hs.has(m.h));
+  pagos=[...pagos.filter(p=>!hs.has(p.id)),...l.map(m=>({id:m.h,e:'r',k:m.k,src:m.src}))]; saveSin(); savePagos(); renderAll();
+}
 // Opciones de factura: primero las sugeridas y luego todas por N°, de la más nueva a la más antigua
 function opcionesFactura(lista, puntos, minimo) {
   const n=f=>parseInt(String(f.num||'').replace(/\D/g,''),10)||0, l=[...lista].sort((a,b)=>n(b)-n(a));
@@ -1346,7 +1355,7 @@ function renderConciliar() {
   const s=concSesion, fila=(m,extra)=>`<div class="hist-row" style="gap:10px"><span>${fmtD(m.fecha)} · ${esc(m.quien)}${m.com?` <span style="color:var(--text3)">· ${esc(m.com)}</span>`:''}</span><span style="white-space:nowrap"><strong>${fmt(m.monto)}</strong> ${extra||''}</span></div>`;
   const bloque=(t,l)=>l.length?`<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">${t} (${l.length})</summary><div style="margin-top:8px">${l.join('')}</div></details>`:'';
   const sinRec=sinFac.filter(m=>!medioDe(m));
-  document.getElementById('conc-sin').innerHTML=htmlMedios()+(!sinRec.length?'':`<div class="card" style="margin-top:16px"><div class="card-title">Pagos sin factura ni boleta (${sinRec.length})</div>
+  document.getElementById('conc-sin').innerHTML=htmlMedios()+(!sinRec.length?'':`<div class="card" style="margin-top:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div class="card-title">Pagos sin factura ni boleta (${sinRec.length})</div><button class="btn btn-sm btn-danger" onclick="eliminarTodosSin()">Eliminar todos</button></div>
     <div style="font-size:12px;color:var(--text2);margin:4px 0 8px">No se pudieron reconocer. Asígnales una factura o boleta, o elimínalos. Se mantienen aquí, solo en este computador, hasta que lo decidas.</div>
     ${sinRec.map(m=>{ const w=normTxt(m.quien).split(' ').filter(x=>x.length>3), pt=f=>(saldo(f)===m.monto?2:0)+(normTxt(nombreFactura(f)).split(' ').some(x=>w.includes(x))?1:0);
       const pg=docs.find(f=>f.estado==='pagado'&&f.total===m.monto&&!(f.pagosBanco||[]).length&&cercaPago(f,m));
@@ -2839,7 +2848,7 @@ if(!crmStore) throw new Error("CRM fuera de la app");
 loadStorage();
 // ── SOLO VER: esta cuenta mira la cobranza pero no la modifica (también lo exige la app y Firebase) ──
 const soloVer = () => !!(crmStore.soloVer && crmStore.soloVer());
-["resolverNC", "marcarMedio", "vaciarMedio", "traerRechazado", "asignarSin", "eliminarSin", "aprobarPago", "rechazarPago", "deshacerPago", "cambiarFacs", "subirCartola", "eliminarCartola", "openPago", "confirmarPago", "confirmarFechaPago", "marcarBoletaCobrada", "boletaPorCobrar", "eliminarBoleta", "openModalBoleta", "guardarBoleta", "procesarPDFBoleta", "openModalFactura", "guardarFactura", "openModalCliente", "guardarCliente", "cambiarEstado", "importarBackup", "handleFile", "confirmarImport", "cancelarImport"].forEach(n => { const f = window[n]; window[n] = function(){ if(soloVer()) { alert('Tu cuenta solo puede ver la Cobranza.'); return; } return f.apply(this, arguments); }; });
+["resolverNC", "marcarMedio", "vaciarMedio", "traerRechazado", "asignarSin", "eliminarSin", "eliminarTodosSin", "aprobarPago", "rechazarPago", "deshacerPago", "cambiarFacs", "subirCartola", "eliminarCartola", "openPago", "confirmarPago", "confirmarFechaPago", "marcarBoletaCobrada", "boletaPorCobrar", "eliminarBoleta", "openModalBoleta", "guardarBoleta", "procesarPDFBoleta", "openModalFactura", "guardarFactura", "openModalCliente", "guardarCliente", "cambiarEstado", "importarBackup", "handleFile", "confirmarImport", "cancelarImport"].forEach(n => { const f = window[n]; window[n] = function(){ if(soloVer()) { alert('Tu cuenta solo puede ver la Cobranza.'); return; } return f.apply(this, arguments); }; });
 document.body.classList.toggle('solo-ver', soloVer());
 // Normalizar facturas con datos inconsistentes
 facturas = facturas.map(f => {
