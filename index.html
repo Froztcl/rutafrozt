@@ -1368,6 +1368,9 @@ const ROLE_SECTIONS = {
 // Dashboard y Cobranza: solo estas cuentas (de Mario), aunque haya otros administradores
 const PRIVADO_USERS = ["mario.garces@frozt.cl", "mgarcesv@frozt.cl"];
 const SECCIONES_PRIVADAS = ["dashboard", "cobranza", "supermercado"];
+// Cobranza: solo esta cuenta puede modificarla; las demás de PRIVADO_USERS solo la ven
+const COBRANZA_EDITORES = ["mgarcesv@frozt.cl"];
+function puedeEditarCobranza(){ return COBRANZA_EDITORES.includes(String(currentEmail || "").toLowerCase()); }
 function esPrivado(){ return PRIVADO_USERS.includes(String(currentEmail || "").toLowerCase()); }
 const ROLE_PERMS = {
   admin: { editStatus:true, editFecha:true, delete:false, fueraRuta:true, pickingHistorial:true, reorderMapa:true, attach:true, editContact:true },
@@ -5602,7 +5605,7 @@ async function abrirFichaVendedor(k){
    El CRM (crm.html) corre en un iframe y lee/guarda a través de window.__crmStore.
    Firestore, colección "crm": clientes (1 doc), facturas_0..7 (repartidas por id), boletas (1 doc): campo m = { id: JSON };
    historial y meta (última acción) en el doc "meta". Solo se guarda lo que cambió, ítem por ítem. */
-const CRM_VER = "20261230b";   // subir al cambiar crm.html (evita que quede la versión vieja en caché)
+const CRM_VER = "20261231a";   // subir al cambiar crm.html (evita que quede la versión vieja en caché)
 const CRM_TIPOS = { crm_clientes: "clientes", crm_facturas: "facturas", crm_boletas: "boletas", crm_pagos: "pagos" };
 const CRM_SHARDS = { clientes: 1, facturas: 8, boletas: 1, pagos: 1 };
 const crm = { cargado: false, cargando: null, data: { clientes: new Map(), facturas: new Map(), boletas: new Map(), pagos: new Map() }, meta: { historial: [], ultimaFecha: null, ultimaAccion: null }, unsub: null, pendientes: 0 };
@@ -5674,8 +5677,9 @@ window.__crmStore = {
     if(k === "crm_ultima_accion") return crm.meta.ultimaAccion;
     return null;
   },
+  soloVer(){ return !puedeEditarCobranza(); },
   setItem(k, v){
-    if(currentRole !== "admin" || !esPrivado()) return;
+    if(currentRole !== "admin" || !puedeEditarCobranza()) return;
     let val; try{ val = JSON.parse(v); }catch(e){ val = v; }
     if(CRM_TIPOS[k]) return crmGuardarTipo(CRM_TIPOS[k], val);
     if(k === "crm_historial"){ const s = JSON.stringify(val || []); if(s !== JSON.stringify(crm.meta.historial || [])){ crm.meta.historial = val || []; crmGuardarMeta({ historial: s }); } return; }

@@ -274,6 +274,46 @@ tbody tr:hover td { background: #fafaf8; }
 
 .stat-card.elegida { border-color: var(--green) !important; box-shadow: 0 0 0 2px var(--green-light); }
 .f-card.es-boleta, .stat-card.es-boleta { background: #eff8ff; border-color: #bae0fd; }
+/* cuenta que solo puede ver: se ocultan los controles que modifican */
+body.solo-ver [onclick*="resolverNC("],
+body.solo-ver [onclick*="marcarMedio("],
+body.solo-ver [onclick*="vaciarMedio("],
+body.solo-ver [onclick*="traerRechazado("],
+body.solo-ver [onclick*="asignarSin("],
+body.solo-ver [onclick*="eliminarSin("],
+body.solo-ver [onclick*="aprobarPago("],
+body.solo-ver [onclick*="rechazarPago("],
+body.solo-ver [onclick*="deshacerPago("],
+body.solo-ver [onclick*="cambiarFacs("],
+body.solo-ver [onclick*="subirCartola("],
+body.solo-ver [onclick*="eliminarCartola("],
+body.solo-ver [onclick*="openPago("],
+body.solo-ver [onclick*="confirmarPago("],
+body.solo-ver [onclick*="confirmarFechaPago("],
+body.solo-ver [onclick*="marcarBoletaCobrada("],
+body.solo-ver [onclick*="boletaPorCobrar("],
+body.solo-ver [onclick*="eliminarBoleta("],
+body.solo-ver [onclick*="openModalBoleta("],
+body.solo-ver [onclick*="guardarBoleta("],
+body.solo-ver [onclick*="procesarPDFBoleta("],
+body.solo-ver [onclick*="openModalFactura("],
+body.solo-ver [onclick*="guardarFactura("],
+body.solo-ver [onclick*="openModalCliente("],
+body.solo-ver [onclick*="guardarCliente("],
+body.solo-ver [onclick*="cambiarEstado("],
+body.solo-ver [onclick*="importarBackup("],
+body.solo-ver [onclick*="handleFile("],
+body.solo-ver [onclick*="confirmarImport("],
+body.solo-ver [onclick*="cancelarImport("],
+body.solo-ver [onchange*="asignarSin("],
+body.solo-ver [onchange*="cambiarFacs("],
+body.solo-ver .nav-item[data-label="Importar BSALE"],
+body.solo-ver [onclick*="restore-input"],
+body.solo-ver .topbar [onclick*="'importar'"],
+body.solo-ver .conc-editar { display: none !important; }
+body.solo-ver [onchange*="cambiarEstado("] { display: none !important; }
+.aviso-ver { display: none; background: #eef2ff; color: #3730a3; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; }
+body.solo-ver .aviso-ver { display: inline-block; }
 .tag-factura { background: #ece8e1; color: #44403a; border-radius: 6px; padding: 1px 7px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .tag-boleta { background: #dbeefe; color: #075985; border-radius: 6px; padding: 1px 7px; font-weight: 600; font-size: 12px; white-space: nowrap; }
 .f-card.pago-amarillo { background: #fefce8; border-color: #facc15; }
@@ -358,6 +398,7 @@ tbody tr:hover td { background: #fafaf8; }
         <div class="topbar-sub" id="topbar-sub">Resumen general</div>
       </div>
       <div style="display:flex;gap:8px">
+        <span class="aviso-ver">👁 Solo ver</span>
         <button class="btn btn-sm" onclick="exportarBackup()" title="Descargar backup de todos tus datos" style="border-color:var(--green);color:var(--green)">
           ⬇️ Backup
         </button>
@@ -519,7 +560,7 @@ tbody tr:hover td { background: #fafaf8; }
 
       <!-- CONCILIAR PAGOS -->
       <div class="view" id="view-conciliar">
-        <div class="card" style="margin-bottom:16px">
+        <div class="card conc-editar" style="margin-bottom:16px">
           <div class="card-title" style="margin-bottom:6px">Subir abonos del banco</div>
           <div style="font-size:13px;color:var(--text2);margin-bottom:12px">Excel de "Saldos y Movimientos" (trae todos los abonos) o de "Consulta Transferencias Recibidas". Solo se toman los abonos: tus pagos y saldos se ignoran. Se lee en tu navegador y no se guarda. Ninguna factura cambia hasta que apruebes cada pago.</div>
           <div class="drop-zone" style="padding:22px" onclick="document.getElementById('conc-file').click()" ondragover="event.preventDefault();this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="event.preventDefault();this.classList.remove('drag-over');subirCartola(event.dataTransfer.files[0])">
@@ -2751,6 +2792,10 @@ function sortDetalle(col, cliId, nombre) {
 if(!crmStore) throw new Error("CRM fuera de la app");
 // ── INIT ──────────────────────────────────────────────
 loadStorage();
+// ── SOLO VER: esta cuenta mira la cobranza pero no la modifica (también lo exige la app y Firebase) ──
+const soloVer = () => !!(crmStore.soloVer && crmStore.soloVer());
+["resolverNC", "marcarMedio", "vaciarMedio", "traerRechazado", "asignarSin", "eliminarSin", "aprobarPago", "rechazarPago", "deshacerPago", "cambiarFacs", "subirCartola", "eliminarCartola", "openPago", "confirmarPago", "confirmarFechaPago", "marcarBoletaCobrada", "boletaPorCobrar", "eliminarBoleta", "openModalBoleta", "guardarBoleta", "procesarPDFBoleta", "openModalFactura", "guardarFactura", "openModalCliente", "guardarCliente", "cambiarEstado", "importarBackup", "handleFile", "confirmarImport", "cancelarImport"].forEach(n => { const f = window[n]; window[n] = function(){ if(soloVer()) { alert('Tu cuenta solo puede ver la Cobranza.'); return; } return f.apply(this, arguments); }; });
+document.body.classList.toggle('solo-ver', soloVer());
 // Normalizar facturas con datos inconsistentes
 facturas = facturas.map(f => {
   if (!f.estado) f = {...f, estado: 'porpagar'};
