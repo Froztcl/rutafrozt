@@ -474,6 +474,7 @@ body.solo-ver .aviso-ver { display: inline-block; }
         <div class="section-title" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
           <span id="dash-titulo">Últimas facturas</span>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input type="search" id="dash-buscar" placeholder="🔍 Buscar cliente, N° o monto…" autocomplete="off" oninput="clearTimeout(window._tb);window._tb=setTimeout(renderDashboard,150)" style="width:230px;font-size:12px;border:1px solid var(--border);border-radius:var(--radius);padding:6px 10px;background:var(--surface);color:var(--text);font-family:inherit">
             <select id="dash-responsable" onchange="renderDashboard()" style="font-size:12px;border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;background:var(--surface);color:var(--text);outline:none;font-family:inherit">
               <option value="">Todos los responsables</option>
             </select>
@@ -481,7 +482,7 @@ body.solo-ver .aviso-ver { display: inline-block; }
             <input type="date" id="dash-fecha-desde" onchange="renderDashboard()" style="font-size:12px;border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;background:var(--surface);color:var(--text);outline:none;font-family:inherit">
             <span style="font-size:11px;color:var(--text3)">Hasta</span>
             <input type="date" id="dash-fecha-hasta" onchange="renderDashboard()" style="font-size:12px;border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;background:var(--surface);color:var(--text);outline:none;font-family:inherit">
-            <button onclick="document.getElementById('dash-fecha-desde').value='';document.getElementById('dash-fecha-hasta').value='';document.getElementById('dash-responsable').value='';renderDashboard()" style="font-size:11px;border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;background:var(--surface);cursor:pointer;color:var(--text2);font-family:inherit">✕ Limpiar</button>
+            <button onclick="document.getElementById('dash-buscar').value='';document.getElementById('dash-fecha-desde').value='';document.getElementById('dash-fecha-hasta').value='';document.getElementById('dash-responsable').value='';renderDashboard()" style="font-size:11px;border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;background:var(--surface);cursor:pointer;color:var(--text2);font-family:inherit">✕ Limpiar</button>
           </div>
         </div>
         <div id="dash-recientes"></div>
@@ -1516,6 +1517,14 @@ function verEnDash(que) {
   dashVer = dashVer===que ? '' : que; renderDashboard();
   document.getElementById('dash-titulo').scrollIntoView({behavior:'smooth',block:'center'});
 }
+// Buscador del Dashboard: palabras del nombre, N° de documento, monto o RUT
+function filtroBusqueda(texto) {
+  const t=String(texto||'').trim(); if(!t) return null;
+  const num=/^[#$\d.,\-\s]+k?$/i.test(t)&&/\d/.test(t), ws=num?[t.toLowerCase().replace(/[^\dk]/g,'')]:normTxt(t).split(' ').filter(Boolean);
+  if(!ws.length) return ()=>false;
+  return d=>{ const nom=normTxt(nombreFactura(d)+' '+(d.clienteNombre||'')), n=String(d.num||'').replace(/\D/g,''), rut=rutFactura(d)||'', m=String(Math.round(d.total||0));
+    return ws.every(w=>(!num&&(nom.includes(w)||(d._bo?'boleta':'factura')===w))||(/^\d/.test(w)&&(n.startsWith(w)||m===w||(w.length>=4&&m.startsWith(w))||(w.length>=5&&rut.startsWith(w))))); };
+}
 function renderDashboard() {
   document.querySelectorAll('.dash-caja').forEach(c=>c.classList.toggle('elegida', c.id==='caja-'+dashVer));
   document.getElementById('dash-titulo').innerHTML = ({todo:'Facturas y boletas por cobrar',facturas:'Facturas por cobrar',boletas:'Boletas por cobrar'}[dashVer]||'Últimas facturas') + (dashVer?' <button class="btn btn-sm" style="margin-left:8px" onclick="verEnDash(\''+dashVer+'\')">✕ Volver a últimas facturas</button>':'');
@@ -1523,7 +1532,10 @@ function renderDashboard() {
   const hasta = document.getElementById('dash-fecha-hasta')?.value||'';
   const respFiltro = document.getElementById('dash-responsable')?.value||'';
 
-  let lista = (dashVer ? documentos().filter(f=>esPorPagar(f)&&(dashVer==='todo'||(dashVer==='boletas')===!!f._bo)) : [...facturas]).filter(f => {
+  const texto = document.getElementById('dash-buscar')?.value.trim()||'', busca = filtroBusqueda(texto);
+  // al buscar sin una caja elegida se revisa todo: facturas y boletas, pagadas o no
+  let lista = (dashVer ? documentos().filter(f=>esPorPagar(f)&&(dashVer==='todo'||(dashVer==='boletas')===!!f._bo)) : busca ? documentos() : [...facturas]).filter(f => {
+    if (busca && !busca(f)) return false;
     const iso = parseFecha(f.fecha);
     if (desde && iso && iso < desde) return false;
     if (hasta && iso && iso > hasta) return false;
@@ -1531,7 +1543,16 @@ function renderDashboard() {
     return true;
   }).sort((a,b) => (parseFecha(b.fecha)||'').localeCompare(parseFecha(a.fecha)||''));
 
+  if (busca) {
+    const debe = lista.filter(esPorPagar).reduce((s,f)=>s+saldo(f),0), t=document.getElementById('dash-titulo');
+    if (!dashVer) t.textContent='Facturas y boletas';
+    t.insertAdjacentHTML('beforeend',` <span style="font-weight:400;text-transform:none;letter-spacing:0">· ${lista.length} resultado${lista.length===1?'':'s'}${debe?' · por cobrar '+fmt(debe):''}</span>`);
+  }
   const el = document.getElementById('dash-recientes');
+  if (!lista.length && busca) {
+    el.innerHTML = '<div class="empty-state"><div class="empty-icon">🔍</div><p>Nada coincide con “'+esc(texto)+'”'+(dashVer||desde||hasta||respFiltro?' con los filtros elegidos.':'.')+'</p>'+(dashVer?'<button class="btn btn-sm" onclick="verEnDash(dashVer)">Buscar en todas las facturas y boletas</button>':'')+'</div>';
+    return;
+  }
   if (!lista.length) {
     el.innerHTML = '<div class="empty-state"><div class="empty-icon">📋</div><p>' + (dashVer ? 'Nada por cobrar aquí.' : desde||hasta ? 'Sin facturas en el período seleccionado.' : 'Sin facturas todavía. Importa desde BSALE o agrega manualmente desde Cobranza.') + '</p></div>';
     return;
